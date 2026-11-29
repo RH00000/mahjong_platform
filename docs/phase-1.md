@@ -59,17 +59,17 @@ The uniform sets almost never reach tenpai (17 of 60,000), so the biased generat
 - memoized, unmemoized, and whole-hand reference implementations agree
 - invalid counts throw
 
-**Speed.** Run `pnpm bench`, which writes `packages/engine/bench/results.json`. Each value is the mean time to process 10k random 14-tile hands, measured on an Intel Core Ultra 9 285H, Windows 11, Node 24.21. These are single runs, so expect a few percent of variance.
+**Speed.** Run `pnpm bench`, which writes `packages/engine/bench/results.json`. Each value is the mean time to process 10k random 14-tile hands, measured on an Intel Core Ultra 9 285H, Windows 11, Node 24.21. These are single runs; the ± is vitest's relative margin of error (rme) from that run. Rerun in Phase 2a: the hands are now the first 14 non-flower tiles of a 144-tile shuffle, so the corpus differs from the original Phase 1 run.
 
 | Implementation | Mean ms / 10k hands |
 |---|---|
-| `shanten` (memoized, warm; all three types) | 9.64 |
-| `regularShanten` (memoized, warm) | 7.37 |
-| `regularShanten` (memo cleared each run) | 11.21 |
-| `regularShantenUnmemoized` (per-suit, no memo) | 19.65 |
-| `regularShantenReference` (whole-hand DFS port) | 16.80 |
+| `shanten` (memoized, warm; all three types) | 13.20 (±12.4%) |
+| `regularShanten` (memoized, warm) | 6.98 (±4.7%) |
+| `regularShanten` (memo cleared each run) | 11.32 (±5.3%) |
+| `regularShantenUnmemoized` (per-suit, no memo) | 20.71 (±7.4%) |
+| `regularShantenReference` (whole-hand DFS port) | 20.02 (±9.0%) |
 
-The warm memo table holds 3,995 suit keys after one pass over those 10k hands, and warm memoized regular shanten is about 2.3× faster than the reference port. The memo will matter more in Phase 2: the bot's ukeire computation calls shanten on hands that differ by one tile, so most suit keys repeat.
+The warm memo table holds 3,970 suit keys after one pass over those 10k hands (printed by the bench), and vitest's summary reports warm memoized regular shanten as 2.87× faster than the reference port. The memo will matter more in Phase 2: the bot's ukeire computation calls shanten on hands that differ by one tile, so most suit keys repeat.
 
 ## Reproduce
 

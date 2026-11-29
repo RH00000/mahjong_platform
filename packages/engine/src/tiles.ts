@@ -1,25 +1,29 @@
 /**
- * Tile encoding.
+ * Tile encoding (Xiamen, 144 tiles).
  *
- * A physical tile has an id in 0..135; its type is `id >> 2` (0..33).
+ * Ids 0..135 are the 34 playable types x 4 copies; type is `id >> 2` (0..33).
  * Types: 0-8 man 1-9, 9-17 pin 1-9, 18-26 sou 1-9,
- *        27-30 winds E S W N, 31-33 dragons haku hatsu chun.
+ *        27-30 winds E S W N, 31-33 dragons 白 发 中.
  * This matches the ordering used by the Python `mahjong` library.
+ * Ids 136..143 are the 8 flowers, one copy each: 春夏秋冬 梅兰竹菊.
+ * Flowers have no type and never go into a 34-length Counts array.
  */
 
 export type TileId = number;
 export type TileType = number;
 
-export const NUM_TILES = 136;
+export const NUM_TILES = 144;
 export const NUM_TYPES = 34;
+export const FIRST_FLOWER: TileId = 136;
+export const NUM_FLOWERS = 8;
 
-export const tileType = (id: TileId): TileType => id >> 2;
+export const isFlower = (id: TileId): boolean => id >= FIRST_FLOWER;
 
-/** First copy of 5m / 5p / 5s, matching the library's FIVE_RED_MAN/PIN/SOU. */
-export const RED_FIVE_IDS: readonly TileId[] = [16, 52, 88];
-
-export const isRedFive = (id: TileId, redFivesEnabled: boolean): boolean =>
-  redFivesEnabled && (id === 16 || id === 52 || id === 88);
+/** Type 0..33 of a playable tile. Throws on a flower so it can't index a Counts array. */
+export const tileType = (id: TileId): TileType => {
+  if (id >= FIRST_FLOWER) throw new RangeError(`tile ${id} is a flower and has no type`);
+  return id >> 2;
+};
 
 export const isHonor = (t: TileType): boolean => t >= 27;
 
@@ -103,7 +107,7 @@ export const restoreRng = (init: RngState): Rng => {
   return { nextU32, nextInt, serialize: () => [a, b, c, d] };
 };
 
-/** Fisher-Yates shuffle of all 136 tile ids. */
+/** Fisher-Yates shuffle of all 144 tile ids (flowers included). */
 export const shuffledWall = (rng: Rng): Uint8Array => {
   const wall = new Uint8Array(NUM_TILES);
   for (let i = 0; i < NUM_TILES; i++) wall[i] = i;

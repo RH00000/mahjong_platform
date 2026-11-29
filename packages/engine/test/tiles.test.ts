@@ -1,22 +1,17 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { decodeSuit, encodeSuit, fromString, toString } from '../src/hand.js';
-import {
-  RED_FIVE_IDS,
-  createRng,
-  isRedFive,
-  restoreRng,
-  shuffledWall,
-  tileType,
-} from '../src/tiles.js';
+import { fromTileIds } from '../src/hand.js';
+import { createRng, isFlower, restoreRng, shuffledWall, tileType } from '../src/tiles.js';
+import { orderWith, scriptedRng, shuffleScriptFor } from './setup-helpers.js';
 
 describe('tiles', () => {
-  it('red fives are the first copy of 5m/5p/5s', () => {
-    expect(RED_FIVE_IDS.map(tileType)).toEqual([4, 13, 22]);
-    expect(RED_FIVE_IDS.map((id) => id % 4)).toEqual([0, 0, 0]);
-    expect(isRedFive(16, true)).toBe(true);
-    expect(isRedFive(16, false)).toBe(false);
-    expect(isRedFive(17, true)).toBe(false);
+  it('ids 136..143 are the 8 flowers; they have no type and cannot enter Counts', () => {
+    const flowers = Array.from({ length: 144 }, (_, i) => i).filter(isFlower);
+    expect(flowers).toEqual([136, 137, 138, 139, 140, 141, 142, 143]);
+    expect(tileType(135)).toBe(33);
+    expect(() => tileType(136)).toThrow(RangeError);
+    expect(() => fromTileIds([0, 140])).toThrow(RangeError);
   });
 
   it('same seed gives the same stream; different seeds differ', () => {
@@ -52,18 +47,40 @@ describe('tiles', () => {
     );
   });
 
-  it('wall is a permutation of 0..135 with 4 copies per type, deterministic per seed', () => {
+  it('wall is a permutation of 0..143: 4 copies per type + 8 flowers, deterministic per seed', () => {
     fc.assert(
       fc.property(fc.string(), (seed) => {
         const w = shuffledWall(createRng(seed));
-        expect([...w].sort((x, y) => x - y)).toEqual(Array.from({ length: 136 }, (_, i) => i));
+        expect([...w].sort((x, y) => x - y)).toEqual(Array.from({ length: 144 }, (_, i) => i));
+        expect([...w].filter(isFlower)).toHaveLength(8);
         const perType = new Array<number>(34).fill(0);
-        for (const id of w) perType[tileType(id)]!++;
+        for (const id of w) if (!isFlower(id)) perType[tileType(id)]!++;
         expect(perType.every((n) => n === 4)).toBe(true);
         expect([...shuffledWall(createRng(seed))]).toEqual([...w]);
       }),
       { numRuns: 200 },
     );
+  });
+});
+
+describe('test helpers', () => {
+  it('shuffleScriptFor makes shuffledWall produce any chosen order', () => {
+    fc.assert(
+      fc.property(fc.string(), (seed) => {
+        const target = [...shuffledWall(createRng(seed))];
+        expect([...shuffledWall(scriptedRng(shuffleScriptFor(target)))]).toEqual(target);
+      }),
+      { numRuns: 100 },
+    );
+  });
+
+  it('orderWith pins ids at positions and fills the rest without flowers', () => {
+    const o = orderWith({ 0: 136, 143: 137 });
+    expect(o[0]).toBe(136);
+    expect(o[143]).toBe(137);
+    expect([...o].sort((a, b) => a - b)).toEqual(Array.from({ length: 144 }, (_, i) => i));
+    expect(o.slice(72, 78)).toEqual([138, 139, 140, 141, 142, 143]);
+    expect([...o.slice(1, 72), ...o.slice(78, 143)].some(isFlower)).toBe(false);
   });
 });
 

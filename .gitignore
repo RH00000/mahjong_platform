@@ -5,3 +5,8 @@ __pycache__/
 *.jsonl
 *.cpuprofile
 .clinic/
+CLAUDE.md
+.claude/
+docs/plan-v1.md
+docs/decisions.md
+docs/bench-log.md

@@ -3,12 +3,12 @@ import { clearMemo, memoSize } from '../src/decompose.js';
 import { emptyCounts, type Counts } from '../src/hand.js';
 import { regularShanten, regularShantenUnmemoized, shanten } from '../src/shanten.js';
 import { regularShantenReference } from '../src/shanten-ref.js';
-import { createRng, shuffledWall } from '../src/tiles.js';
+import { createRng, isFlower, shuffledWall } from '../src/tiles.js';
 
 // Fixed corpus: 10k 14-tile hands from seeded walls.
 const rng = createRng('bench');
 const hands: Counts[] = Array.from({ length: 10_000 }, () => {
-  const wall = shuffledWall(rng);
+  const wall = shuffledWall(rng).filter((id) => !isFlower(id));
   const c = emptyCounts();
   for (let i = 0; i < 14; i++) c[wall[i]! >> 2]!++;
   return c;
