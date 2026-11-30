@@ -1,33 +1,26 @@
 /**
- * Phase 2a setup tests. Skipped until src/setup.ts exists.
- * To turn on: fill in the adapter below (a few one-liners over your state), then delete `.skip`.
- *
- * Assumption about your setup: it calls `shuffledWall(rng)` first, then rolls each die
- * with `rng.nextInt(6) + 1`. If you roll differently, change `setupScript` in setup-helpers.ts.
+ * Phase 2a setup tests.
+ * The rigged tests rely on setup calling `shuffledWall(rng)` first, then rolling each die
+ * with `rng.nextInt(6) + 1` (see `setupScript` in setup-helpers.ts).
  */
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { createRng, isFlower, tileType, type Rng, type TileId, type TileType } from '../src/tiles.js';
+import { countsAsType, setup, type Config, type Deal, type Seat } from '../src/setup.js';
+import { createRng, isFlower, tileType, type TileId } from '../src/tiles.js';
+import { tilesLeft } from '../src/wall.js';
 import { expectAll144, orderWith, scriptedRng, setupScript } from './setup-helpers.js';
 
-// ---- Adapter: replace each body with a call into your code. -----------------
-type Seat = 0 | 1 | 2 | 3;
-type State = unknown;
-const todo = (): never => {
-  throw new Error('adapter not wired to src/setup.ts yet');
-};
-type Config = { baibanSubstitutesGold: boolean };
-const runSetup = (_rng: Rng, _banker: Seat, _cfg?: Config): State => todo(); // cfg omitted = defaults
-const handOf = (_s: State, _seat: Seat): TileId[] => todo();
-const flowersOf = (_s: State, _seat: Seat): TileId[] => todo(); // in the order they were laid out
-const indicatorOf = (_s: State): TileId => todo();
-const goldOf = (_s: State): TileType => todo();
-const tilesLeftOf = (_s: State): number => todo();
-const wallTilesOf = (_s: State): TileId[] => todo(); // every tile still in the wall, any order
-/** The type a tile counts as in a hand (白板 may stand for the indicator's type). For a gold, its own face type. */
-const countsAsType = (_s: State, _id: TileId): TileType => todo();
+// ---- Adapter ---------------------------------------------------------------
+type State = Deal;
+const runSetup = setup;
+const handOf = (s: State, seat: Seat) => s.hands[seat]!;
+const flowersOf = (s: State, seat: Seat) => s.flowers[seat]!; // in the order they were laid out
+const indicatorOf = (s: State) => s.goldIndicator;
+const goldOf = (s: State) => s.gold;
+const tilesLeftOf = (s: State) => tilesLeft(s.wall);
+const wallTilesOf = (s: State) => s.wall.flat(); // every tile still in the wall
 /** Index into the shuffled order of stack `k` (0 = head stack, 71 = tail stack). */
-const orderIndex = (_stack: number, _layer: 'top' | 'bottom'): number => todo();
+const orderIndex = (stack: number, layer: 'top' | 'bottom') => 2 * stack + (layer === 'bottom' ? 1 : 0);
 // ------------------------------------------------------------------------------
 
 const SEATS: Seat[] = [0, 1, 2, 3];
@@ -40,7 +33,7 @@ const rigged = (pins: Record<number, TileId>, dice: [number, number], banker: Se
 const BAI = [124, 125, 126, 127]; // 白板 = type 31
 const FIVE_MAN = 16; // type 4
 
-describe.skip('phase 2a: setup', () => {
+describe('phase 2a: setup', () => {
   it('same seed gives the same deal', () => {
     fc.assert(
       fc.property(fc.string(), fc.constantFrom(...SEATS), (seed, banker) => {
@@ -92,6 +85,25 @@ describe.skip('phase 2a: setup', () => {
       Array.from({ length: r }, (_, k) => 136 + k),
     );
     expect(tilesLeftOf(state)).toBe(144 - 65 - r - 1);
+  });
+
+  it('rejects a banker outside 0-3', () => {
+    for (const bad of [-1, 4, 7, 1.5]) expect(() => runSetup(createRng('x'), bad as Seat)).toThrow(RangeError);
+  });
+
+  it('a flower drawn as a replacement is replaced right away, before the next player goes', () => {
+    // Banker 0 is dealt 136; its first replacement (stack 71 top) is 137, so it draws again (stack 71 bottom).
+    // Seat 1 is dealt 138 (order index 17); its replacement comes after, from stack 70 top.
+    const { order, state } = rigged(
+      { [orderIndex(0, 'top')]: 136, [orderIndex(71, 'top')]: 137, 17: 138 },
+      [1, 1],
+      0,
+    );
+    expect(flowersOf(state, 0)).toEqual([136, 137]);
+    expect(handOf(state, 0)).toContain(order[orderIndex(71, 'bottom')]);
+    expect(flowersOf(state, 1)).toEqual([138]);
+    expect(handOf(state, 1)).toContain(order[orderIndex(70, 'top')]);
+    expect(tilesLeftOf(state)).toBe(144 - 65 - 3 - 1);
   });
 
   it('gold flip chains through 3 flowers: top, bottom, next stack top; all go to the banker', () => {

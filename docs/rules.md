@@ -25,8 +25,11 @@ The wall is stacks of 2 tiles (top + bottom), 72 stacks total.
 
 ## Deal
 
+- First hand: the banker is picked at random (stands in for the dice roll). After that, banker rotation decides it.
+- At the table the dice pick where the wall is broken, and the banker grabs first (4 at a time ×4, then the banker takes one extra, for 17/16). In the engine the head is just the start of the shuffled wall and the banker takes the first 17 tiles, then each other seat in turn order takes the next 16. The break point and grab order don't change the odds, so they're cosmetic, same as the top-tiles-only counting.
+
 1. Banker gets 17 tiles, everyone else gets 16.
-2. Flowers: starting with the banker and going in turn order, each player lays out every flower in hand face up and draws replacements from the tail. Keep going around until nobody holds a flower.
+2. Flowers: starting with the banker and going in turn order, each player lays out every flower in hand face up and draws replacements from the tail. A flower drawn as a replacement is laid out too and replaced again, until the player draws no flower. Then the next player goes. Every flower laid out is kept by that player (for scoring later).
 3. Any flower drawn later in the game: lay it out right away and draw a replacement from the tail.
 
 ## Opening the gold (开金)
@@ -114,6 +117,7 @@ If nobody has won and only 16 tiles are left in the wall, the hand ends in a dra
 
 - Banker wins, or the hand is a draw: banker stays.
 - Anyone else wins: the next player in turn order becomes banker.
+- Track a `bankerStreak` counter: how many hands in a row the current banker has held it, starting at 1 on their first hand. It's not used in v1 since scoring is out, but keep it for 连庄 later.
 
 ## Not in v1
 
