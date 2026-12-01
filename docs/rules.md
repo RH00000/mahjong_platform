@@ -47,6 +47,7 @@ Note: the "top tiles only" counting and moving the indicator to the next undrawn
 ## What gold can do
 
 - Gold can stand in for any non-flower tile, but only inside your concealed hand when you win.
+  - A gold can even count as a 5th copy of a type (e.g. 1111m + gold as 1m). Nobody checks this at the table.
 - Gold can't be used in a chi, peng, or gang.
 - Holding gold does NOT stop you from winning on a discard (our table's rule; some groups ban it).
 - You may discard a gold. Then:
