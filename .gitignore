@@ -5,12 +5,4 @@ __pycache__/
 *.jsonl
 *.cpuprofile
 .clinic/
-CLAUDE.md
-.claude/
-docs/plan-v1.md
-docs/decisions.md
-docs/bench-log.md
-docs/phase-2a.md
-docs/phase-1.md
 packages/engine/bench/runs/
-docs/phase-2b.md
