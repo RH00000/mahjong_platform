@@ -9,9 +9,11 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "test": "vitest run --exclude test/oracle.test.ts",
+    "test": "vitest run --exclude test/oracle.test.ts --exclude test/gold.oracle.test.ts",
     "test:oracle": "vitest run test/oracle.test.ts",
+    "test:gold": "vitest run test/gold.oracle.test.ts",
     "bench": "vitest bench --run --outputJson bench/results.json",
+    "bench:median": "node bench/median.mjs",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json"
   },
   "devDependencies": {
