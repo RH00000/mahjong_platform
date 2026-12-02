@@ -76,7 +76,7 @@ export const setup = (rng: Rng, banker: Seat, cfg: Partial<Config> = {}): Deal =
 };
 
 /** The type a tile counts as in a hand. A gold counts as its own face type here. */
-export const countsAsType = (d: Deal, id: TileId): TileType => {
+export const countsAsType = (d: Pick<Deal, 'config' | 'gold'>, id: TileId): TileType => {
   const t = tileType(id);
   return d.config.baibanSubstitutesGold && t === BAI && d.gold !== BAI ? d.gold : t;
 };

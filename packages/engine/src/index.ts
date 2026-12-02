@@ -6,3 +6,5 @@ export * from './wall.js';
 export * from './setup.js';
 export { regularShantenReference } from './shanten-ref.js';
 export * from './gold.js';
+export * from './game.js';
+export * from './legal.js';

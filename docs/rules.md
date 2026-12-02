@@ -15,6 +15,7 @@ Scoring (水, money, penalties) is out of scope for v1. Flowers still get tracke
 白板 is a normal dragon tile, same as 中 and 发. It does NOT stand in for the gold.
 (Most written Xiamen rules say 白板 takes the gold indicator's face value. Our table doesn't play that way. Keep it as a config flag `baibanSubstitutesGold`, default false.)
 With the flag on, if the gold is 白板 itself, there's no stand-in: the other 3 白 are just golds.
+With the flag on and the gold not 白板, 白 is a plain tile of the gold's type in every way: it can be used in chi, peng and gang, can be called when discarded, and counts as that type when winning.
 
 ## Wall
 
@@ -52,7 +53,7 @@ Note: the "top tiles only" counting and moving the indicator to the next undrawn
 - Holding gold does NOT stop you from winning on a discard (our table's rule; some groups ban it).
 - You may discard a gold. Then:
   - nobody can chi, peng, gang, or hu on that gold;
-  - the player who discarded it can only win by self-draw until their next turn.
+  - the player who discarded it can only win by self-draw until their next turn. No 抢杠 either: same reasoning as 游金, it's another player's tile.
 
 ## A turn
 
@@ -75,11 +76,14 @@ If two or more players can 胡 on the same tile, the one closest in turn order a
 After a peng/gang/chi, the caller discards, and play continues from the caller.
 
 If you could 胡 on a discard and pass, you can't 胡 on any discard until your next turn comes around. Self-draw is still fine.
+Any response except 胡 counts as a pass here: calling 碰/杠/吃 on a tile you could have won on is still a skip.
+Passing a 抢杠 you could have taken is a skip too: it's another player's tile.
+"Your next turn" is any turn you get, whether by drawing or by calling 碰/杠/吃. One exception: the turn you get by calling a tile you could have won on doesn't clear the skip that same call caused. Only your next turn after that does.
 
 ## Gangs (杠)
 
 - 暗杠: you hold all 4 (drawn or dealt). Set them aside face down on your turn, draw a replacement from the tail, then discard. Other players can't see which tile it is.
-- 加杠: you have an exposed peng and draw the 4th copy. Add it to the peng on your turn, then draw a replacement from the tail.
+- 加杠: you have an exposed peng and hold the 4th copy, whether you just drew it or have held it for a while. Add it to the peng on any of your turns, then draw a replacement from the tail. (Holding it back is a way to dodge 抢杠.)
 - 明杠: see "Calls on a discard" above.
 
 ## Winning (胡)
@@ -96,23 +100,27 @@ Ways to win:
 - 抢杠: when someone does a 加杠 with a tile that completes your hand, you can take it. Counts as a self-draw.
 
 Special wins, highest priority first when they clash at the start of the hand:
-1. **天胡**: banker's hand is already complete after flowers and opening the gold.
-2. **三金倒**: hold all 3 golds. Wins no matter what the rest of the hand is. Only allowed right after the deal (once the gold is opened) or on your last turn before the hand ends in a draw.
+1. **天胡**: banker's 17 tiles are already a complete hand once the flowers are replaced and the gold is opened.
+   - 天胡 and the opening 三金倒 are declared right after the gold is opened. A pass there is final: the banker can't declare 天胡 later, and 三金倒 waits for the last turn before a draw.
+2. **三金倒**: hold all 3 golds. Wins no matter what the rest of the hand is. Only allowed right after the deal (once the gold is opened) or on your last turn before the hand ends in a draw. Calls change who draws next, so "last turn" means: a turn where you drew and 19 or fewer tiles are left after your draw (at most 3 more head draws before 16).
 3. **抢金**: right after the gold is opened.
    - A non-banker wins if their 16 tiles + the face-up indicator make a complete hand.
    - The banker wins if they can discard 1 tile and their remaining 16 + the indicator make a complete hand.
    - Non-bankers beat the banker. Among non-bankers, the one closest in turn order after the banker wins.
    - The indicator counts as a gold in the winner's hand.
-   - Only available at the very start, before play continues past the banker's first discard.
+   - Timing: right after the gold is opened, each non-banker can declare 抢金 once. If nobody does, the banker can declare it with their first discard. After that, 抢金 is gone for the hand.
+   - A non-banker who passes 抢金 can't take it back later, including in the claim window for the banker's first discard (they can still claim that discard normally).
 
 **游金**: you have 5 complete sets plus 1 gold left, and the gold is your pair's missing half. So any tile you draw makes the pair.
 - To start it, discard the other half of the pair. You're now in 游金.
 - You can only win by self-draw. Since any draw completes the pair, your next draw wins, unless someone else wins first.
+- While in 游金 you can only win on your own draw: no discard win, no 抢杠. (抢杠 is scored like a self-draw, but it's still another player's tile.)
 - The engine should flag 游金 wins separately from normal self-draws, for scoring later.
 
 ## Draw game (臭庄 / 流局)
 
 If nobody has won and only 16 tiles are left in the wall, the hand ends in a draw.
+The check happens only before a draw from the head. Flower and gang replacements can take the wall below 16; the hand then ends at the next head draw.
 
 ## Banker rotation
 
