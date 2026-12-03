@@ -7,6 +7,7 @@
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
     "bench": "pnpm --filter @mahjong/engine bench",
-    "oracle": "node tools/oracle/run.mjs"
+    "oracle": "node tools/oracle/run.mjs",
+    "play": "pnpm --filter @mahjong/engine play"
   }
 }

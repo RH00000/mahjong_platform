@@ -1,13 +1,13 @@
 /**
  * Phase 2c fuzzer: thousands of seeded games, invariants checked after every action.
- * Driver: take a win 90% of the time (declining exercises 游金 and the skipped-win rule);
- * half the games discard greedily by gold shanten so hands actually get close to winning.
+ * Driver (driver.ts): take a win 90% of the time, half the games discard greedily by gold shanten.
  */
 import { describe, expect, it } from 'vitest';
 import {
-  applyAction, goldShanten, isYouJinShape, legalActions, setup, splitHand, startGame, tilesLeft,
+  applyAction, legalActions, setup, startGame, tilesLeft,
   createRng, isFlower, type Action, type GameState, type Rng, type Seat,
 } from '../src/index.js';
+import { pick, pickOne } from './driver.js';
 import { expectAll144 } from './setup-helpers.js';
 
 const GAMES = Number(process.env.FUZZ_GAMES ?? 2000);
@@ -23,36 +23,6 @@ const deepFreeze = <T>(o: T): T => {
 
 // Yield to the event loop now and then so vitest's worker can send status updates (same fix as the gold oracle).
 const breathe = () => new Promise<void>((r) => setTimeout(r));
-
-const pickOne = <T>(rng: Rng, xs: readonly T[]): T => xs[rng.nextInt(xs.length)]!;
-
-const shantenAfter = (st: GameState, seat: Seat, tile: number): number => {
-  const p = st.players[seat]!;
-  const { counts, golds } = splitHand(st, p.hand.filter((id) => id !== tile));
-  return goldShanten(counts, golds, p.melds.length);
-};
-
-const pick = (rng: Rng, st: GameState, legal: Action[], greedy: boolean): Action => {
-  const hus = legal.filter((a) => a.type === 'hu');
-  if (hus.length && rng.nextInt(10) !== 0) return pickOne(rng, hus);
-  const rest = legal.filter((a) => a.type !== 'hu');
-  if (st.phase.kind !== 'turn') return pickOne(rng, rest);
-
-  const seat = st.phase.seat;
-  const gangs = rest.filter((a) => a.type === 'anGang' || a.type === 'jiaGang');
-  if (gangs.length && rng.nextInt(2) === 0) return pickOne(rng, gangs);
-  const discards = rest.filter((a): a is Extract<Action, { tile: number }> => a.type === 'discard');
-  if (hus.length) {
-    // Just declined a win: go for 游金 if a discard gets there.
-    const p = st.players[seat]!;
-    const yj = discards.filter((a) => isYouJinShape(st, { ...p, hand: p.hand.filter((id) => id !== a.tile) }));
-    if (yj.length) return pickOne(rng, yj);
-  }
-  if (!greedy) return pickOne(rng, discards);
-  const scored = discards.map((a) => [shantenAfter(st, seat, a.tile), a] as const);
-  const min = Math.min(...scored.map(([s]) => s));
-  return pickOne(rng, scored.filter(([s]) => s === min).map(([, a]) => a));
-};
 
 const allTiles = (st: GameState) => [
   st.wall.flat(),

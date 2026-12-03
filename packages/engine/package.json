@@ -14,7 +14,8 @@
     "test:gold": "vitest run test/gold.oracle.test.ts",
     "bench": "vitest bench --run --outputJson bench/results.json",
     "bench:median": "node bench/median.mjs",
-    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json"
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
+    "play": "tsx scripts/play.ts"
   },
   "devDependencies": {
     "@types/node": "^24",
