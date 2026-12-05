@@ -15,7 +15,8 @@
     "bench": "vitest bench --run --outputJson bench/results.json",
     "bench:median": "node bench/median.mjs",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
-    "play": "tsx scripts/play.ts"
+    "play": "tsx scripts/play.ts",
+    "sim": "tsx scripts/sim.ts"
   },
   "devDependencies": {
     "@types/node": "^24",
