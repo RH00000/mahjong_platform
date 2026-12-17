@@ -1,0 +1,414 @@
+import { chooseAction, createRng, nextSeat, setup, startGame, type Action, type GameState, type PhaseView, type Seat } from '@mahjong/engine';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ClientAction, ServerMsg } from '../src/protocol.js';
+import { DEFAULT_TIMINGS, Room, type Conn } from '../src/room.js';
+import { RoomManager } from '../src/rooms.js';
+import { build, J258, J369 } from '../../../packages/engine/test/game-helpers.js';
+
+type StateMsg = Extract<ServerMsg, { type: 'state' }>;
+
+class FakeConn implements Conn {
+  msgs: ServerMsg[] = [];
+  closed = false;
+  send(m: ServerMsg) {
+    this.msgs.push(m);
+  }
+  close() {
+    this.closed = true;
+  }
+  states(): StateMsg[] {
+    return this.msgs.filter((m): m is StateMsg => m.type === 'state');
+  }
+  last(): StateMsg | undefined {
+    return this.states().at(-1);
+  }
+  errors(): string[] {
+    return this.msgs.flatMap((m) => (m.type === 'error' ? [m.reason] : []));
+  }
+  token(): string {
+    const j = this.msgs.find((m) => m.type === 'joined');
+    if (!j || j.type !== 'joined') throw new Error('never joined');
+    return j.token;
+  }
+}
+
+const T = DEFAULT_TIMINGS;
+const noSeat = ({ seat: _, ...a }: Action) => a as ClientAction;
+const bankerOf = (seed: string) => createRng(`banker-${seed}`).nextInt(4) as Seat;
+/** Seeds whose deal has no opening window (the banker's first turn comes first). */
+const plainStart = (seed: string) => startGame(setup(createRng(seed), bankerOf(seed))).phase.kind === 'turn';
+
+let closed: Room[];
+const makeRoom = (seed: string | GameState) => {
+  closed = [];
+  return new Room('TEST1', T, { onJoin: () => {}, onClose: (r) => closed.push(r) }, seed);
+};
+const settle = async (room: Room, ms = 0) => {
+  await vi.advanceTimersByTimeAsync(ms);
+  await room.idle();
+};
+
+/** Four humans. Returns their connections in seat order. */
+const fullRoom = async (seed: string | GameState) => {
+  const room = makeRoom(seed);
+  const conns = [0, 1, 2, 3].map(() => new FakeConn());
+  conns.forEach((c, i) => room.join(`p${i}`, c));
+  await settle(room);
+  return { room, conns };
+};
+
+/** The first human with a decision plays the bot's move for it. False if nobody has one. */
+const stepHuman = async (room: Room, conns: FakeConn[]): Promise<boolean> => {
+  for (const c of conns) {
+    const s = c.last();
+    if (s && s.view.legal.length && s.view.phase.kind !== 'over') {
+      room.act(c, s.seq, noSeat(chooseAction(s.view)));
+      await settle(room);
+      return true;
+    }
+  }
+  return false;
+};
+
+/** The event that closes a window must match what the next view shows. */
+const expectCloseMatches = (before: PhaseView, m: StateMsg, why: string) => {
+  const ev = m.event!;
+  const ph = m.view.phase;
+  if (ev.type === 'hu') return expect(ph.kind === 'over' && ph.result.winner, why).toBe(ev.seat);
+  // A draw that leaves 16 tiles ends the hand with no winner (after noClaim, or a 明杠's replacement).
+  if (ph.kind === 'over') return expect(ph.result.winner, why).toBeNull();
+  if (ev.type === 'noClaim') {
+    const next = before.kind === 'opening' ? m.view.banker : before.kind === 'claim' && before.robKong ? before.from : nextSeat((before as { from: Seat }).from);
+    return expect(ph, why).toMatchObject({ kind: 'turn', seat: next });
+  }
+  expect(['peng', 'mingGang', 'chi'], why).toContain(ev.type);
+  expect(ph, why).toMatchObject({ kind: 'turn', seat: (ev as Action).seat });
+};
+
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => vi.useRealTimers());
+
+describe('lobby', () => {
+  it('starts on the 4th human, each seat seeing its own view', async () => {
+    const { conns } = await fullRoom('s1');
+    conns.forEach((c, i) => {
+      expect(c.last()).toMatchObject({ seq: 1, event: null });
+      expect(c.last()!.view.seat).toBe(i);
+    });
+  });
+
+  it('fillBots starts with bots in the empty seats', async () => {
+    const room = makeRoom('s1');
+    const c = new FakeConn();
+    room.join('me', c);
+    room.fillBots(c);
+    await settle(room);
+    expect(c.last()!.view.seat).toBe(0);
+    expect(c.last()!.view.players).toHaveLength(4);
+  });
+
+  it('rejects a 5th player and a join after the start', async () => {
+    const { room } = await fullRoom('s1');
+    const late = new FakeConn();
+    room.join('late', late);
+    await settle(room);
+    expect(late.errors()).toEqual(['the hand has already started']);
+  });
+
+  it('holds a dropped lobby seat for 30 s, then frees it', async () => {
+    const room = makeRoom('s1');
+    const [a, b] = [new FakeConn(), new FakeConn()];
+    room.join('a', a);
+    room.join('b', b);
+    await settle(room);
+    room.disconnect(b);
+    await settle(room, T.lobbyHoldMs - 1);
+    expect(a.msgs.at(-1)).toMatchObject({ type: 'lobby', seats: [{ name: 'a' }, { name: 'b', connected: false }] });
+    await settle(room, 1);
+    expect(a.msgs.at(-1)).toMatchObject({ type: 'lobby', seats: [{ name: 'a' }] });
+  });
+
+  it('a refresh inside the hold keeps the seat', async () => {
+    const room = makeRoom('s1');
+    const [a, b, b2] = [new FakeConn(), new FakeConn(), new FakeConn()];
+    room.join('a', a);
+    room.join('b', b);
+    await settle(room);
+    room.disconnect(b);
+    await settle(room, 1000);
+    room.resume(b.token(), b2);
+    await settle(room, T.lobbyHoldMs);
+    expect(a.msgs.at(-1)).toMatchObject({ type: 'lobby', seats: [{ name: 'a' }, { name: 'b', connected: true }] });
+  });
+});
+
+describe('seq', () => {
+  it('rejects an action sent with an old seq', async () => {
+    const { room, conns } = await fullRoom('s1');
+    const c = conns.find((x) => x.last()!.view.legal.length)!;
+    const s = c.last()!;
+    room.act(c, s.seq - 1, noSeat(chooseAction(s.view)));
+    await settle(room);
+    expect(c.errors()[0]).toMatch(/^stale/);
+    room.act(c, s.seq, noSeat(chooseAction(s.view)));
+    await settle(room);
+    expect(c.last()!.seq).toBe(s.seq + 1);
+  });
+
+  it('an answer inside a window keeps seq and is shown to nobody else', async () => {
+    // Play seeded hands until a claim window has two humans who can answer.
+    for (let i = 0; i < 50; i++) {
+      const { room, conns } = await fullRoom(`w${i}`);
+      for (let n = 0; n < 300; n++) {
+        const deciding = conns.filter((c) => c.last()!.view.legal.length);
+        if (deciding.length >= 2 && deciding[0]!.last()!.view.phase.kind === 'claim') {
+          const [first, other] = deciding as [FakeConn, FakeConn];
+          const seq = first.last()!.seq;
+          const otherCount = other.msgs.length;
+          room.act(first, seq, { type: 'pass' });
+          await settle(room);
+          expect(first.last()).toMatchObject({ seq, event: null });
+          expect(first.last()!.view.legal).toEqual([]);
+          expect(other.msgs.length).toBe(otherCount);
+          return;
+        }
+        if (!(await stepHuman(room, conns))) break;
+      }
+    }
+    throw new Error('no seed gave a window with two humans');
+  });
+});
+
+describe('timers and bots', () => {
+  it("the bot moves for a human who doesn't answer: 15 s on a turn, 8 s in a window", async () => {
+    const seen = { turn: false, claim: false };
+    for (let i = 0; i < 20 && !(seen.turn && seen.claim); i++) {
+      const seed = `t${i}`;
+      const { room, conns } = await fullRoom(seed);
+      // Step through the hand; the first time each kind of decision comes up, let its clock run out.
+      for (let n = 0; n < 300; n++) {
+        const c = conns.find((x) => x.last()!.view.legal.length);
+        if (!c) break;
+        const s = c.last()!;
+        const kind = s.view.phase.kind;
+        if ((kind === 'turn' || kind === 'claim') && !seen[kind]) {
+          seen[kind] = true;
+          const ms = kind === 'turn' ? T.turnMs : T.windowMs;
+          await settle(room, ms - 1);
+          expect(c.last()!.seq, `seed ${seed}: ${kind} moved early`).toBe(s.seq);
+          await settle(room, 1);
+          expect(c.last()!.seq, `seed ${seed}: ${kind} timer`).toBe(s.seq + 1);
+          continue;
+        }
+        if (!(await stepHuman(room, conns))) break;
+      }
+    }
+    expect(seen).toEqual({ turn: true, claim: true });
+  });
+
+  it('every bot decision takes exactly botMs, window passes included', async () => {
+    let botWindows = 0;
+    for (let i = 0; i < 5; i++) {
+      const seed = `b${i}`;
+      const room = makeRoom(seed);
+      const c = new FakeConn();
+      room.join('me', c); // seat 0, playing at once; seats 1-3 are bots
+      room.fillBots(c);
+      await settle(room);
+      while (c.last()!.view.phase.kind !== 'over') {
+        const s = c.last()!;
+        if (s.view.legal.length) {
+          room.act(c, s.seq, noSeat(chooseAction(s.view)));
+          await settle(room);
+          continue;
+        }
+        if (s.view.phase.kind === 'claim') botWindows++; // only bots can answer this one
+        const n = c.msgs.length;
+        await settle(room, T.botMs - 1);
+        expect(c.msgs.length, `seed ${seed} seq ${s.seq}: a bot moved early`).toBe(n);
+        await settle(room, 1);
+        expect(c.msgs.length, `seed ${seed} seq ${s.seq}: a bot didn't move`).toBeGreaterThan(n);
+      }
+    }
+    expect(botWindows).toBeGreaterThan(0);
+  });
+
+  it('with no human connected, the bots finish the hand at once and the room closes', async () => {
+    const room = makeRoom('s1');
+    const c = new FakeConn();
+    room.join('me', c);
+    room.fillBots(c);
+    await settle(room);
+    room.disconnect(c);
+    // 200 decisions at 700 ms would be 140 s; a few ms of fake time must be enough.
+    for (let i = 0; i < 2000 && closed.length === 0; i++) await settle(room, 1);
+    expect(closed).toEqual([room]);
+  });
+});
+
+describe('closing a finished room', () => {
+  it('closes 60 s after the hand ends, even with everyone still connected', async () => {
+    const { room, conns } = await fullRoom('s1');
+    while (await stepHuman(room, conns));
+    expect(conns[0]!.last()!.view.phase.kind).toBe('over');
+    await settle(room, T.overGraceMs - 1);
+    expect(closed).toEqual([]);
+    await settle(room, 1);
+    expect(closed).toEqual([room]);
+  });
+
+  it('closes at once when the last human leaves after the hand', async () => {
+    const { room, conns } = await fullRoom('s1');
+    while (await stepHuman(room, conns));
+    for (const c of conns.slice(0, 3)) room.disconnect(c);
+    await settle(room);
+    expect(closed).toEqual([]);
+    room.disconnect(conns[3]!);
+    await settle(room);
+    expect(closed).toEqual([room]);
+  });
+});
+
+describe('disconnect and resume', () => {
+  it('the bot plays a dropped seat right away, and resume gives the full view back', async () => {
+    const { room, conns } = await fullRoom('s1');
+    const c = conns.find((x) => x.last()!.view.legal.length)!;
+    const s = c.last()!;
+    room.disconnect(c);
+    await settle(room, T.botMs);
+    const after = conns.find((x) => x !== c)!.last()!;
+    expect(after.seq).toBe(s.seq + 1); // the bot moved for the dropped seat
+
+    const back = new FakeConn();
+    room.resume(c.token(), back);
+    await settle(room);
+    expect(back.msgs[0]).toMatchObject({ type: 'joined', code: 'TEST1' });
+    expect(back.last()).toMatchObject({ seq: after.seq, event: null });
+    expect(back.last()!.view.seat).toBe(s.view.seat);
+  });
+
+  it('the newest connection for a token wins, and the old tab closing changes nothing', async () => {
+    const { room, conns } = await fullRoom('s1');
+    const old = conns.find((x) => x.last()!.view.legal.length)!;
+    const s = old.last()!;
+    const tab2 = new FakeConn();
+    room.resume(old.token(), tab2);
+    await settle(room);
+    expect(old.closed).toBe(true);
+    room.disconnect(old); // the old tab's close event arrives after the new tab took over
+    await settle(room, T.botMs);
+    expect(tab2.last()!.seq, 'the bot took the seat from tab 2').toBe(s.seq);
+    room.act(old, s.seq, noSeat(chooseAction(s.view)));
+    await settle(room);
+    expect(old.errors()).toEqual(['not in this room']);
+    room.act(tab2, s.seq, noSeat(chooseAction(tab2.last()!.view)));
+    await settle(room);
+    expect(tab2.errors()).toEqual([]);
+    expect(tab2.last()!.seq).toBe(s.seq + 1);
+  });
+
+  it('rejects an unknown token', async () => {
+    const { room } = await fullRoom('s1');
+    const c = new FakeConn();
+    room.resume('nope', c);
+    await settle(room);
+    expect(c.errors()).toEqual(['unknown token']);
+  });
+});
+
+describe('events', () => {
+  it('seeded hands of 4 humans: events leak nothing, and seq steps by one', async () => {
+    const counts = { anGang: 0, claim: 0, noClaim: 0 };
+    for (let i = 0; i < 40; i++) {
+      const seed = `e${i}`;
+      const { room, conns } = await fullRoom(seed);
+      while (await stepHuman(room, conns));
+      for (const c of conns) {
+        const ss = c.states();
+        const me = c.last()!.view.seat;
+        expect(ss.at(-1)!.view.phase.kind, `seed ${seed}`).toBe('over');
+        for (const [j, m] of ss.entries()) {
+          const prev = ss[j - 1];
+          if (prev) expect(m.seq - prev.seq, `seed ${seed}`).toBeOneOf([0, 1]);
+          const ev = m.event;
+          if (!ev) continue;
+          expect(ev.type, `seed ${seed}: a pass was broadcast`).not.toBe('pass');
+          if (ev.type === 'anGang') {
+            counts.anGang++;
+            if (ev.seat === me) expect(ev.tile, `seed ${seed}`).not.toBeNull();
+            else expect(ev.tile, `seed ${seed}: another seat's 暗杠 tile leaked`).toBeNull();
+          }
+          // The event after a window is the winning claim, or noClaim, and matches the next view.
+          if (prev?.view.phase.kind === 'claim' && m.seq > prev.seq) {
+            if (ev.type === 'noClaim') counts.noClaim++;
+            else counts.claim++;
+            expectCloseMatches(prev.view.phase, m, `seed ${seed} seq ${m.seq}`);
+          }
+        }
+      }
+    }
+    // Otherwise the checks above could pass without ever running.
+    expect(counts.anGang).toBeGreaterThan(0);
+    expect(counts.claim).toBeGreaterThan(0);
+    expect(counts.noClaim).toBeGreaterThan(0);
+  });
+
+  it('opening windows: the event when one closes is the 胡, or noClaim, and matches the next view', async () => {
+    // Seeds whose deal opens with a window (about 0.7% of deals). Even ones pass, odd ones win.
+    const seeds: string[] = [];
+    for (let i = 0; seeds.length < 6; i++) if (!plainStart(`o${i}`)) seeds.push(`o${i}`);
+    const counts = { hu: 0, noClaim: 0 };
+    for (const [k, seed] of seeds.entries()) {
+      const { room, conns } = await fullRoom(seed);
+      const c = conns.find((x) => x.last()!.view.legal.length)!;
+      const s = c.last()!;
+      expect(s.view.phase.kind, `seed ${seed}`).toBe('opening');
+      const a = k % 2 ? s.view.legal.find((x) => x.type === 'hu')! : s.view.legal.find((x) => x.type === 'pass')!;
+      room.act(c, s.seq, noSeat(a));
+      await settle(room);
+      for (const x of conns) {
+        const m = x.last()!;
+        expect(m.seq, `seed ${seed}`).toBe(s.seq + 1);
+        expect(m.event?.type, `seed ${seed}`).toBe(k % 2 ? 'hu' : 'noClaim');
+        expectCloseMatches(s.view.phase, m, `seed ${seed}`);
+      }
+      counts[k % 2 ? 'hu' : 'noClaim']++;
+    }
+    expect(counts).toEqual({ hu: 3, noClaim: 3 });
+  });
+});
+
+describe('rigged deals', () => {
+  it('an opening window with two seats: the first answer keeps seq and is shown to nobody else', async () => {
+    // Never seen in 600k seeded deals. Banker (seat 0) has 天胡, seat 1 has 抢金 (the engine's own opening fixture).
+    const st = build({ hands: ['123m456m789m123p456p99s', '123456789s345678p4z', J258, J369] });
+    const { room, conns } = await fullRoom(st);
+    const [c0, c1, c2] = conns as [FakeConn, FakeConn, FakeConn];
+    const s = c1.last()!;
+    expect(s.view.phase.kind).toBe('opening');
+    expect(c0.last()!.view.legal.length).toBeGreaterThan(0);
+    const before = [c0.msgs.length, c2.msgs.length];
+    // 抢金 answers first; 天胡 could still beat it, so the window stays open.
+    room.act(c1, s.seq, { type: 'hu' });
+    await settle(room);
+    expect(c1.last()).toMatchObject({ seq: s.seq, event: null });
+    expect(c1.last()!.view.legal).toEqual([]);
+    expect([c0.msgs.length, c2.msgs.length]).toEqual(before);
+    // The banker's 天胡 closes it: one event, the winning claim.
+    room.act(c0, s.seq, { type: 'hu' });
+    await settle(room);
+    for (const c of conns) {
+      expect(c.last()).toMatchObject({ seq: s.seq + 1, event: { seat: 0, type: 'hu' } });
+      expectCloseMatches(s.view.phase, c.last()!, 'rigged opening');
+    }
+  });
+});
+
+describe('room codes', () => {
+  it('are 5 characters with no 0/O/1/I, and unique among open rooms', () => {
+    const rooms = new RoomManager();
+    const codes = Array.from({ length: 500 }, () => rooms.create().code);
+    for (const code of codes) expect(code).toMatch(/^[A-HJ-NP-Z2-9]{5}$/);
+    expect(new Set(codes).size).toBe(500);
+  });
+});

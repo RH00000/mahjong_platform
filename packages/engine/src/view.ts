@@ -24,7 +24,8 @@ export interface SeatView {
 
 export type PhaseView =
   // shortcut: a window only opens if someone can answer, so its existence still says "someone can claim".
-  // That's a timing leak the engine can't hide (it has no clock); the Phase 4 server should pause after every discard.
+  // The Phase 4 server hides who (answers aren't broadcast, bots always wait the same time) but not that.
+  // Hiding it means opening a window after every discard (a Phase 2c change); revisit after v1.
   | { kind: 'opening' }
   | { kind: 'turn'; seat: Seat; drew: boolean }
   | { kind: 'claim'; tile: TileId; from: Seat; robKong: boolean }

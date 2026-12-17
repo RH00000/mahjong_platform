@@ -1,0 +1,109 @@
+/**
+ * Phase 4: every message on the wire, both directions. Each is one JSON object with a `type`.
+ * Client messages are untrusted: `parseClientMsg` rebuilds them field by field (an allowlist),
+ * so nothing a client adds (like a `seat`) ever reaches the room.
+ */
+import type { Action, PlayerView, Seat } from '@mahjong/engine';
+
+/** An action as the client sends it: the server fills in the seat from the connection. */
+type NoSeat<A> = A extends Action ? Omit<A, 'seat'> : never; // distributes over the union
+export type ClientAction = NoSeat<Action>;
+
+export type ClientMsg =
+  | { type: 'create'; name: string }
+  | { type: 'join'; code: string; name: string }
+  | { type: 'resume'; token: string }
+  /** In the lobby: fill the empty seats with bots and start. */
+  | { type: 'fillBots' }
+  /** `seq` is the one from the view the player acted on. */
+  | { type: 'act'; seq: number; action: ClientAction };
+
+/**
+ * What just happened, sent with each new view. Answers inside a claim window are never
+ * sent one by one (a visible pass would show that seat had an option); when the window
+ * closes, the event is the winning claim, or `noClaim`.
+ */
+export type GameEvent =
+  | Action
+  /** Someone else's 暗杠: which tile stays hidden. */
+  | { seat: Seat; type: 'anGang'; tile: null }
+  | { type: 'noClaim' };
+
+export interface LobbySeat {
+  name: string;
+  connected: boolean;
+}
+
+export type ServerMsg =
+  /** Keep `token`: send it in `resume` to get your seat back. */
+  | { type: 'joined'; code: string; token: string }
+  | { type: 'lobby'; code: string; seats: LobbySeat[] }
+  /** `event` is null for the first view of a hand and for a resume. */
+  | { type: 'state'; seq: number; view: PlayerView; event: GameEvent | null }
+  | { type: 'error'; reason: string };
+
+const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
+const isTile = (x: unknown): x is number => Number.isInteger(x) && (x as number) >= 0 && (x as number) < 144;
+const NAME_MAX = 20;
+
+const parseName = (x: unknown): string | null => {
+  if (typeof x !== 'string') return null;
+  const n = x.trim();
+  return n.length >= 1 && n.length <= NAME_MAX ? n : null;
+};
+
+const parseAction = (a: unknown): ClientAction | null => {
+  if (!isObj(a)) return null;
+  switch (a.type) {
+    case 'discard':
+    case 'anGang':
+    case 'jiaGang':
+      return isTile(a.tile) ? { type: a.type, tile: a.tile } : null;
+    case 'chi':
+      if (!Array.isArray(a.tiles) || a.tiles.length !== 2) return null;
+      const [t0, t1] = a.tiles as unknown[];
+      return isTile(t0) && isTile(t1) ? { type: 'chi', tiles: [t0, t1] } : null;
+    case 'peng':
+    case 'mingGang':
+    case 'pass':
+      return { type: a.type };
+    case 'hu':
+      if (a.tile === undefined) return { type: 'hu' };
+      return isTile(a.tile) ? { type: 'hu', tile: a.tile } : null;
+    default:
+      return null;
+  }
+};
+
+/** A clean message, or the reason it was rejected. */
+export const parseClientMsg = (raw: string): ClientMsg | string => {
+  let m: unknown;
+  try {
+    m = JSON.parse(raw);
+  } catch {
+    return 'not JSON';
+  }
+  if (!isObj(m)) return 'not an object';
+  switch (m.type) {
+    case 'create': {
+      const name = parseName(m.name);
+      return name ? { type: 'create', name } : `name must be 1-${NAME_MAX} characters`;
+    }
+    case 'join': {
+      const name = parseName(m.name);
+      if (!name) return `name must be 1-${NAME_MAX} characters`;
+      return typeof m.code === 'string' ? { type: 'join', code: m.code.trim().toUpperCase(), name } : 'missing code';
+    }
+    case 'resume':
+      return typeof m.token === 'string' ? { type: 'resume', token: m.token } : 'missing token';
+    case 'fillBots':
+      return { type: 'fillBots' };
+    case 'act': {
+      if (!Number.isInteger(m.seq)) return 'missing seq';
+      const action = parseAction(m.action);
+      return action ? { type: 'act', seq: m.seq as number, action } : 'bad action';
+    }
+    default:
+      return 'unknown message type';
+  }
+};
