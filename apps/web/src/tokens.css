@@ -1,0 +1,45 @@
+/* Mirrors the front matter of DESIGN.md. Change a value there first, then here.
+   TODO values are left out on purpose until they're picked. */
+:root {
+  /* colors */
+  --primary: #ff5a36; /* the one accent. Accepted contrast exception, see DESIGN.md Colors */
+  --felt: #2b6a45;
+  --tile-back: #e8ad45;
+  --cream: #fbf3e0; /* text on felt, 5.85:1 */
+  --cream-muted: #e9dcbc; /* secondary text on felt, 4.75:1 */
+  --tile-face: #f4ead2; /* bone */
+  --tile-face-shade: #e9dcbc; /* bottom of the face gradient */
+  --tile-side: #d9912b; /* thickness edge */
+  /* TODO: felt-edge, ink, ink-muted, gold, danger, win */
+
+  --tile-w: 56px; /* tile width, provisional; sizes are still TODO */
+
+  /* typography */
+  --font-display: 'Alfa Slab One', Georgia, serif;
+  --font-ui: 'Rubik', system-ui, sans-serif;
+  --font-hanzi: 'ZCOOL QingKe HuangYou', 'Microsoft YaHei', sans-serif; /* never below 18px */
+  --weight-ui: 500;
+  --weight-ui-strong: 700;
+  /* motion: strong curves from the animate skill, see DESIGN.md Motion */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1); /* things that appear */
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1); /* tiles that travel */
+  /* TODO: font sizes, spacing, radii, motion durations */
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body, #root { height: 100%; margin: 0; }
+
+body {
+  /* DESIGN.md: flat felt with a fine grain and a soft vignette. No photo textures. */
+  background:
+    repeating-linear-gradient(45deg, rgb(255 255 255 / 0.02) 0 2px, transparent 2px 4px),
+    radial-gradient(ellipse at 50% 45%, var(--felt) 55%, color-mix(in oklab, var(--felt), black 28%));
+  background-attachment: fixed;
+  color: var(--cream);
+  font-family: var(--font-ui);
+  font-weight: var(--weight-ui);
+  line-height: 1.4;
+  min-width: 1280px; /* desktop only in v1 */
+  min-height: 720px;
+}

@@ -8,6 +8,7 @@
     "typecheck": "pnpm -r typecheck",
     "bench": "pnpm --filter @mahjong/engine bench",
     "oracle": "node tools/oracle/run.mjs",
-    "play": "pnpm --filter @mahjong/engine play"
+    "play": "pnpm --filter @mahjong/engine play",
+    "test:e2e": "pnpm --filter @mahjong/web test:e2e"
   }
 }

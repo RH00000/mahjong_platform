@@ -8,7 +8,7 @@ import {
   applyAction, chooseAction, createRng, legalActions, responseScore, setup, startGame, viewFor,
   type Action, type GameState, type Phase, type Seat,
 } from '@mahjong/engine';
-import type { ClientAction, GameEvent, ServerMsg } from './protocol.js';
+import type { ClientAction, GameEvent, LobbySeat, ServerMsg } from './protocol.js';
 
 /** One open socket, as the room sees it. */
 export interface Conn {
@@ -65,6 +65,8 @@ export class Room {
   private seq = 0;
   private tail: Promise<void> = Promise.resolve();
   private decisionTimers = new Map<Seat, Timer>();
+  /** When each deciding seat's clock runs out (server clock), so a state can say how long is left. */
+  private deadlines = new Map<Seat, number>();
   private leaveTimers = new Map<SeatInfo, Timer>();
   private overTimer: Timer | null = null;
   private closed = false;
@@ -82,14 +84,19 @@ export class Room {
   join(name: string, conn: Conn): void {
     this.enqueue(() => {
       if (this.state) return conn.send({ type: 'error', reason: 'the hand has already started' });
-      if (this.seats.length === 4) return conn.send({ type: 'error', reason: 'room is full' });
+      // A full room with a seat on hold (its player dropped): the newcomer takes that seat, and its old token stops working.
+      // Usually it's the same friend back from a new tab, which has no token.
+      const away = this.seats.length === 4 ? this.seats.findIndex((x) => !x.conn) : -1;
+      if (this.seats.length === 4 && away < 0) return conn.send({ type: 'error', reason: 'room is full' });
       const token = randomBytes(24).toString('base64url');
-      this.seats.push({ name, token, conn });
+      if (away >= 0) {
+        this.clearLeave(this.seats[away]!);
+        this.seats[away] = { name, token, conn };
+      } else this.seats.push({ name, token, conn });
       this.tokens.add(token);
       this.hooks.onJoin(token, this);
       conn.send({ type: 'joined', code: this.code, token });
-      if (this.seats.length === 4) this.start();
-      else this.sendLobby();
+      this.startIfFull();
     });
   }
 
@@ -99,11 +106,14 @@ export class Room {
       if (!info) return conn.send({ type: 'error', reason: 'unknown token' });
       const old = info.conn;
       info.conn = conn; // newest connection wins
-      if (old && old !== conn) old.close();
+      if (old && old !== conn) {
+        old.send({ type: 'replaced' }); // so that tab stops instead of reconnecting and taking the seat back
+        old.close();
+      }
       this.clearLeave(info);
       conn.send({ type: 'joined', code: this.code, token });
       if (this.state) this.sendState(this.seats.indexOf(info) as Seat, null);
-      else this.sendLobby();
+      else this.startIfFull();
     });
   }
 
@@ -163,13 +173,19 @@ export class Room {
     return this.seats.some((s) => s.conn !== null);
   }
 
+  /** The hand starts by itself only with 4 seats and all 4 players connected; a seat on hold waits for its player or a newcomer. */
+  private startIfFull(): void {
+    if (this.seats.length === 4 && this.seats.every((x) => x.conn)) this.start();
+    else this.sendLobby();
+  }
+
   private start(): void {
     for (const info of this.seats) this.clearLeave(info);
     const seed = this.game;
     this.state = typeof seed === 'string' ? startGame(setup(createRng(seed), createRng(`banker-${seed}`).nextInt(4) as Seat)) : seed;
     this.seq = 1;
+    this.newDecisionPoint(); // clocks first, so the states below carry the time left
     this.broadcast(null);
-    this.newDecisionPoint();
   }
 
   /** Applies one action. Returns the engine's reason if it's illegal. */
@@ -191,15 +207,18 @@ export class Room {
       return null;
     }
     this.seq++;
+    // Clocks first, so the states below carry the time left. At the end, nobody has anything left to decide.
+    if (r.state.phase.kind === 'over') this.deadlines.clear();
+    else this.newDecisionPoint();
     this.broadcast(ph.kind === 'claim' || ph.kind === 'opening' ? (claim ?? { type: 'noClaim' }) : action);
     if (r.state.phase.kind === 'over') this.onOver();
-    else this.newDecisionPoint();
     return null;
   }
 
   private newDecisionPoint(): void {
     for (const t of this.decisionTimers.values()) clearTimeout(t);
     this.decisionTimers.clear();
+    this.deadlines.clear();
     const deciding = new Set(legalActions(this.state!).map((a) => a.seat));
     for (const s of deciding) this.schedule(s);
   }
@@ -212,6 +231,7 @@ export class Room {
       ? this.state!.phase.kind === 'turn' ? this.timings.turnMs : this.timings.windowMs
       : this.humansConnected() ? this.timings.botMs : 0; // nobody watching: finish at once
     const seq = this.seq;
+    this.deadlines.set(s, Date.now() + ms);
     if (ms === 0) return this.enqueue(() => this.botMove(s, seq));
     this.decisionTimers.set(s, setTimeout(() => this.enqueue(() => this.botMove(s, seq)), ms));
   }
@@ -258,6 +278,7 @@ export class Room {
     const t = this.decisionTimers.get(s);
     if (t) clearTimeout(t);
     this.decisionTimers.delete(s);
+    this.deadlines.delete(s);
   }
 
   private clearLeave(info: SeatInfo): void {
@@ -269,15 +290,21 @@ export class Room {
   // ---- Sending ----------------------------------------------------------------------
 
   private sendState(s: Seat, event: GameEvent | null): void {
-    this.seats[s]!.conn?.send({ type: 'state', seq: this.seq, view: viewFor(this.state!, s), event });
+    const d = this.deadlines.get(s);
+    const timeLeftMs = d === undefined ? null : Math.max(0, d - Date.now());
+    this.seats[s]!.conn?.send({ type: 'state', seq: this.seq, view: viewFor(this.state!, s), event, seats: this.publicSeats(), timeLeftMs });
   }
 
   private broadcast(ev: GameEvent | null): void {
     for (const s of SEATS) this.sendState(s, eventFor(ev, s));
   }
 
+  private publicSeats(): LobbySeat[] {
+    return this.seats.map((s) => ({ name: s.name, connected: s.conn !== null, bot: s.token === null }));
+  }
+
   private sendLobby(): void {
-    const seats = this.seats.map((s) => ({ name: s.name, connected: s.conn !== null }));
-    for (const s of this.seats) s.conn?.send({ type: 'lobby', code: this.code, seats });
+    const seats = this.publicSeats();
+    this.seats.forEach((s, you) => s.conn?.send({ type: 'lobby', code: this.code, seats, you }));
   }
 }

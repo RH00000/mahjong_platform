@@ -6,3 +6,5 @@ __pycache__/
 *.cpuprofile
 .clinic/
 packages/engine/bench/runs/
+test-results/
+playwright-report/

@@ -1,0 +1,23 @@
+import { defineConfig } from '@playwright/test';
+
+/** Own ports, so the test never talks to your dev server or game server. */
+const SERVER_PORT = 3100;
+const WEB_PORT = 5199;
+
+export default defineConfig({
+  testDir: 'e2e',
+  testMatch: '*.e2e.ts', // not *.test.ts / *.spec.ts, so Vitest never picks these up
+  timeout: 5 * 60_000,
+  use: { baseURL: `http://localhost:${WEB_PORT}`, viewport: { width: 1280, height: 720 } },
+  // Playwright starts both before the tests and stops them after.
+  webServer: [
+    { command: 'pnpm --filter @mahjong/server start', port: SERVER_PORT, env: { PORT: String(SERVER_PORT) }, reuseExistingServer: false },
+    {
+      // --bypass-lock: Vite 8 refuses a second dev server for one project, and yours may be running on 5173.
+      command: `pnpm exec vite --port ${WEB_PORT} --strictPort --bypass-lock`,
+      url: `http://localhost:${WEB_PORT}`,
+      env: { VITE_SERVER_URL: `ws://localhost:${SERVER_PORT}` },
+      reuseExistingServer: false,
+    },
+  ],
+});

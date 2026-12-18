@@ -1,0 +1,62 @@
+/* Positions follow the approved mockup (option A, upright ponds) on a fixed 1280×720 stage. */
+.viewport { height: 100%; display: grid; place-items: center; overflow: hidden; }
+.stage { position: relative; flex: none; }
+
+/* Seat plates */
+.plate { display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-radius: 8px; background: rgb(0 0 0 / 0.2); font-size: 15px; white-space: nowrap; width: max-content; }
+.plate b { font-weight: var(--weight-ui-strong); }
+.active { background: var(--primary); }
+.wind { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 5px; background: var(--cream); color: #1d1a16; font: 400 22px/1 var(--font-hanzi); }
+.tag { font-size: 13px; background: rgb(0 0 0 / 0.25); border-radius: 5px; padding: 1px 7px; }
+
+/* Other seats */
+.seat { position: absolute; display: flex; gap: 12px; }
+.top { left: 50%; top: 14px; transform: translateX(-50%); align-items: center; }
+.left, .right { top: 196px; width: 280px; flex-direction: column; }
+.left { left: 24px; align-items: flex-start; }
+.right { right: 24px; align-items: flex-end; }
+.backs { display: grid; gap: 4px; justify-items: inherit; }
+.top .backs { display: flex; align-items: center; gap: 8px; }
+.backRow { --tile-w: 13px; display: flex; gap: 2px; } /* 16 backs = 240px, clear of the side ponds */
+.count { font-size: 13px; color: var(--cream-muted); }
+.top .count { display: none; } /* room is tight up there; the backs already show it */
+.melds { --tile-w: 28px; display: flex; flex-wrap: wrap; gap: 8px; }
+.right .melds { justify-content: flex-end; }
+.meld { display: flex; gap: 1px; }
+.flowers { --tile-w: 26px; display: flex; gap: 3px; }
+
+/* Ponds: upright, 6 per row, each in front of its owner */
+.pond { position: absolute; display: grid; grid-template-columns: repeat(6, var(--tile-w)); gap: 4px 2px; width: 214px; justify-content: center; } /* --tile-w comes from pondTileW() */
+.pond_top { left: 530px; top: 88px; }
+.pond_left { left: 310px; top: 236px; }
+.pond_right { left: 752px; top: 236px; }
+.pond_bottom { left: 530px; top: 372px; }
+
+/* Center: gold indicator and wall count, always visible */
+.center { position: absolute; left: 640px; top: 234px; /* clears the top pond (ends by 232) and the bottom pond (starts at 372) */ transform: translateX(-50%); width: 210px; display: grid; justify-items: center; gap: 0; text-align: center; font-size: 14px; }
+.indicator { --tile-w: 38px; margin-bottom: 8px; perspective: 400px; } /* for the gold flip */
+.hz { font: 400 18px var(--font-hanzi); }
+.wallLeft b { font: 400 20px var(--font-display); }
+/* Wall strip: one back per 4 tiles; drawn ones leave a faint outline. */
+.wall { display: flex; gap: 2px; margin: 6px 0 3px; }
+.wall i { width: 8px; height: 11px; border-radius: 2px; background: linear-gradient(#f0bd5e, var(--tile-back)); box-shadow: 0 2px 0 var(--tile-face-shade); }
+.wall i.gone { background: none; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12); }
+
+/* Reserved for the claim bar (step 6), so nothing shifts when it appears. */
+.actionBar { position: absolute; left: 50%; top: 516px; transform: translateX(-50%); height: 60px; width: 900px; display: grid; place-items: center; color: var(--cream-muted); font-size: 15px; }
+.actionBar > * { width: 100%; text-align: center; }
+
+/* Me */
+.me { position: absolute; left: 24px; bottom: 118px; display: grid; gap: 8px; justify-items: start; }
+.myRow { position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%); display: flex; gap: 22px; align-items: flex-end; }
+.myRow .melds { --tile-w: 40px; flex-wrap: nowrap; }
+.hand { --tile-w: 56px; display: flex; gap: 2px; align-items: flex-end; }
+.drawnGap { margin-left: 14px; display: flex; }
+.handTile { all: unset; display: block; cursor: default; transition: transform 100ms ease-out; }
+.handTile[data-live]:not(:disabled) { cursor: pointer; }
+/* DESIGN.md: hover lift only when I can act on the tile; selected lifts higher. */
+.handTile[data-live]:not(:disabled):hover { transform: translateY(-6px); }
+.handTile[aria-pressed='true'] { transform: translateY(-10px); }
+.handTile[data-live]:disabled { opacity: 0.55; }
+.handTile:focus-visible { outline: 3px solid var(--cream); outline-offset: 4px; border-radius: 6px; }
+@media (prefers-reduced-motion: reduce) { .handTile { transition: none; } }

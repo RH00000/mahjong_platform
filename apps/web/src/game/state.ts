@@ -1,0 +1,79 @@
+/**
+ * Everything the client knows, rebuilt from server messages by one pure function.
+ * Same shape as the engine's applyAction: (state, message) -> new state. No game logic here:
+ * the server's view already says what's legal.
+ */
+import type { PlayerView } from '@mahjong/engine';
+import type { GameEvent, LobbySeat, ServerMsg } from '@mahjong/server/src/protocol';
+
+export type Pending = 'create' | 'join' | 'resume' | null;
+
+export interface ClientState {
+  conn: 'connecting' | 'open' | 'closed';
+  /** What we asked for and haven't heard back on. A failed `resume` means the token is dead. */
+  pending: Pending;
+  code: string | null;
+  token: string | null;
+  seats: LobbySeat[];
+  /** My index in `seats`, from the server (names can repeat, and seats shift when someone leaves). */
+  you: number | null;
+  /** From the latest `state`; `act` must send it back. */
+  seq: number | null;
+  view: PlayerView | null;
+  event: GameEvent | null;
+  /** From the latest state: how long I had left to decide when it arrived. Null when I have nothing to decide. */
+  timeLeftMs: number | null;
+  error: string | null;
+  /** Another tab or device took my seat. Everything else is kept, so Play here resumes straight into it. */
+  replaced: boolean;
+}
+
+/** Things that happen on our side of the socket. */
+export type LocalMsg =
+  | { type: 'connecting' }
+  | { type: 'open' }
+  | { type: 'closed' }
+  | { type: 'sent'; pending: Exclude<Pending, null> }
+  | { type: 'dismissError' }
+  /** Take the seat back from the other tab. */
+  | { type: 'playHere' }
+  /** New game after a hand: forget the room and the seat, back to the home screen. */
+  | { type: 'leave' };
+
+export const initialState = (token: string | null): ClientState => ({
+  conn: 'connecting', pending: null, code: null, token, seats: [], you: null, seq: null, view: null, event: null, timeLeftMs: null, error: null, replaced: false,
+});
+
+export const reduce = (s: ClientState, m: ServerMsg | LocalMsg): ClientState => {
+  switch (m.type) {
+    case 'connecting':
+    case 'open':
+      return { ...s, conn: m.type };
+    case 'closed':
+      return { ...s, conn: 'closed', pending: null };
+    case 'sent':
+      return { ...s, pending: m.pending, error: null };
+    case 'dismissError':
+      return { ...s, error: null };
+    case 'replaced':
+      return { ...s, replaced: true };
+    case 'playHere':
+      return { ...s, replaced: false };
+    case 'leave':
+      return { ...initialState(null), conn: s.conn };
+    case 'joined':
+      return { ...s, pending: null, code: m.code, token: m.token, error: null };
+    case 'lobby':
+      return { ...s, code: m.code, seats: m.seats, you: m.you };
+    case 'state':
+      return { ...s, seq: m.seq, view: m.view, event: m.event, seats: m.seats, timeLeftMs: m.timeLeftMs, error: null };
+    case 'error':
+      // A failed resume: the seat is gone, so forget it and go back to the home screen.
+      if (s.pending === 'resume') return { ...initialState(null), conn: s.conn, error: m.reason };
+      // Anything else (a stale act, a full room) keeps what's on screen.
+      return { ...s, pending: null, error: m.reason };
+  }
+};
+
+export type Screen = 'home' | 'lobby' | 'table' | 'replaced';
+export const screenOf = (s: ClientState): Screen => (s.replaced ? 'replaced' : s.view ? 'table' : s.code ? 'lobby' : 'home');

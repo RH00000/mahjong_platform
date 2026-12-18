@@ -1,0 +1,5 @@
+.sheet { padding: 32px 48px; display: grid; gap: 28px; }
+.sheet h1 { font-family: var(--font-display); font-weight: 400; font-size: 36px; margin: 0; }
+.sheet h2 { font-family: var(--font-ui); font-weight: var(--weight-ui-strong); font-size: 15px; margin: 0 0 12px; color: var(--cream-muted); text-transform: uppercase; letter-spacing: 0.06em; }
+.row { display: flex; gap: 14px; flex-wrap: wrap; align-items: flex-end; }
+.cell { display: grid; justify-items: center; gap: 14px; width: 92px; font-size: 12px; text-align: center; color: var(--cream-muted); }

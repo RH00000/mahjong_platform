@@ -1,0 +1,38 @@
+/* Sits in the slot Table reserves above my hand, so nothing shifts when it appears. */
+.bar { position: relative; height: 100%; display: flex; align-items: center; justify-content: center; gap: 12px; }
+
+.btn {
+  display: flex; align-items: center; gap: 8px;
+  font: 400 22px/1 var(--font-display);
+  color: #1d1a16; background: var(--cream);
+  border: 0; border-radius: 8px; padding: 10px 16px; cursor: pointer;
+  box-shadow: 0 4px 0 #b9a77f;
+}
+.btn:focus-visible, .option:focus-visible { outline: 3px solid var(--cream); outline-offset: 3px; }
+.btn[aria-pressed='true'] { transform: translateY(3px); box-shadow: 0 1px 0 #b9a77f; }
+.btn:disabled:not([aria-pressed='true']) { opacity: 0.45; cursor: default; }
+.hu { background: var(--primary); color: var(--cream); box-shadow: 0 4px 0 #a8321b; }
+.hu[aria-pressed='true'] { box-shadow: 0 1px 0 #a8321b; }
+.pass { background: transparent; color: var(--cream); box-shadow: inset 0 0 0 2px var(--cream); }
+.pass[aria-pressed='true'] { box-shadow: inset 0 0 0 2px var(--cream); }
+.hz { font: 400 24px/1 var(--font-hanzi); }
+.more { font: var(--weight-ui-strong) 14px var(--font-ui); opacity: 0.7; }
+.k { font: var(--weight-ui-strong) 12px/1.3 var(--font-ui); border: 1.5px solid currentColor; border-radius: 4px; padding: 0 5px; opacity: 0.7; }
+
+.msg { color: var(--cream-muted); font-size: 15px; }
+
+/* Countdown: the number plus a bar that drains. The danger color is a placeholder until that token is picked. */
+.timer { display: grid; justify-items: center; gap: 4px; width: 64px; }
+.timer b { font: 400 26px/1 var(--font-display); font-variant-numeric: tabular-nums; }
+.timer i { display: block; width: 100%; height: 6px; border-radius: 3px; background: rgb(0 0 0 / 0.3); overflow: hidden; }
+.timer i span { display: block; height: 100%; background: var(--cream); transition: width 100ms linear; }
+.danger b { color: var(--danger, #ff8a6b); }
+.danger i span { background: var(--danger, #ff8a6b); }
+
+/* Versions of one call (your pick A): a row above the bar, never over the gold indicator. */
+.picker { position: absolute; bottom: calc(100% + 10px); left: 50%; transform: translateX(-50%); display: flex; gap: 10px; padding: 10px; border-radius: 10px; background: rgb(0 0 0 / 0.35); }
+.option { display: grid; justify-items: center; gap: 6px; border: 0; border-radius: 8px; padding: 8px; background: rgb(255 255 255 / 0.08); color: var(--cream); cursor: pointer; }
+.option:hover { background: rgb(255 255 255 / 0.16); }
+.optTiles { --tile-w: 30px; display: flex; gap: 1px; padding-bottom: 4px; }
+
+@media (prefers-reduced-motion: reduce) { .timer i span { transition: none; } }

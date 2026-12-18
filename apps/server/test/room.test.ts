@@ -128,6 +128,55 @@ describe('lobby', () => {
     expect(a.msgs.at(-1)).toMatchObject({ type: 'lobby', seats: [{ name: 'a' }] });
   });
 
+  it('each lobby message says which seat is yours, even after an earlier seat leaves', async () => {
+    const room = makeRoom('s1');
+    const [a, b, c] = [new FakeConn(), new FakeConn(), new FakeConn()];
+    [a, b, c].forEach((x) => room.join('same name', x));
+    await settle(room);
+    expect([a, b, c].map((x) => x.msgs.at(-1))).toMatchObject([{ you: 0 }, { you: 1 }, { you: 2 }]);
+    room.disconnect(a);
+    await settle(room, T.lobbyHoldMs);
+    expect([b, c].map((x) => x.msgs.at(-1))).toMatchObject([{ type: 'lobby', you: 0 }, { type: 'lobby', you: 1 }]);
+  });
+
+  it('a held seat does not start the hand: a newcomer to the full room takes it, then the hand starts', async () => {
+    const room = makeRoom('s1');
+    const [a, b, c, cNewTab, d] = [new FakeConn(), new FakeConn(), new FakeConn(), new FakeConn(), new FakeConn()];
+    room.join('a', a);
+    room.join('b', b);
+    room.join('c', c);
+    await settle(room);
+    room.disconnect(c); // c closes the tab; the seat is held
+    room.join('c', cNewTab); // ...and joins again from a new tab, as a new player
+    await settle(room);
+    expect(a.states(), 'four seats, but one is away: no start').toEqual([]);
+    expect(a.msgs.at(-1)).toMatchObject({ type: 'lobby', seats: [{ name: 'a' }, { name: 'b' }, { name: 'c', connected: false }, { name: 'c' }] });
+
+    room.join('d', d); // the room is full, but a seat is away: d takes it
+    await settle(room);
+    for (const x of [a, b, cNewTab, d]) expect(x.last()?.seats.map((p) => [p.name, p.connected])).toEqual([['a', true], ['b', true], ['d', true], ['c', true]]);
+    const gone = new FakeConn();
+    room.resume(c.token(), gone);
+    await settle(room);
+    expect(gone.errors(), "the replaced seat's token no longer works").toEqual(['unknown token']);
+  });
+
+  it('when the away player of a full room comes back, the hand starts', async () => {
+    const room = makeRoom('s1');
+    const conns = [new FakeConn(), new FakeConn(), new FakeConn()];
+    conns.forEach((x, i) => room.join(String(i), x));
+    await settle(room);
+    room.disconnect(conns[2]!);
+    const d = new FakeConn();
+    room.join('d', d);
+    await settle(room);
+    expect(d.states()).toEqual([]);
+    const back = new FakeConn();
+    room.resume(conns[2]!.token(), back);
+    await settle(room);
+    expect(back.last()?.seats.every((p) => p.connected)).toBe(true);
+  });
+
   it('a refresh inside the hold keeps the seat', async () => {
     const room = makeRoom('s1');
     const [a, b, b2] = [new FakeConn(), new FakeConn(), new FakeConn()];
@@ -180,6 +229,36 @@ describe('seq', () => {
 });
 
 describe('timers and bots', () => {
+  it('each state says how long the player has left to decide, and a resume gets what is really left', async () => {
+    let resumed = false;
+    for (let i = 0; i < 5; i++) {
+      const seed = `t${i}`;
+      const { room, conns } = await fullRoom(seed);
+      for (let n = 0; n < 300; n++) {
+        for (const c of conns) {
+          const s = c.last()!;
+          const full = s.view.phase.kind === 'turn' ? T.turnMs : T.windowMs;
+          expect(s.timeLeftMs, `seed ${seed} seq ${s.seq}`).toBe(s.view.legal.length && s.view.phase.kind !== 'over' ? full : null);
+        }
+        const k = conns.findIndex((x) => x.last()!.view.legal.length && x.last()!.view.phase.kind === 'turn');
+        if (!resumed && k >= 0) {
+          resumed = true;
+          await settle(room, 5_000);
+          const back = new FakeConn();
+          room.resume(conns[k]!.token(), back);
+          await settle(room);
+          expect(back.last()!.timeLeftMs, `seed ${seed}`).toBe(T.turnMs - 5_000);
+          conns[k] = back;
+          room.act(back, back.last()!.seq, noSeat(chooseAction(back.last()!.view)));
+          await settle(room);
+          continue;
+        }
+        if (!(await stepHuman(room, conns))) break;
+      }
+    }
+    expect(resumed).toBe(true);
+  });
+
   it("the bot moves for a human who doesn't answer: 15 s on a turn, 8 s in a window", async () => {
     const seen = { turn: false, claim: false };
     for (let i = 0; i < 20 && !(seen.turn && seen.claim); i++) {
@@ -270,6 +349,27 @@ describe('closing a finished room', () => {
 });
 
 describe('disconnect and resume', () => {
+  it('each state names every seat, marks the bots, and shows who dropped and came back', async () => {
+    const room = makeRoom('s1');
+    const [a, b] = [new FakeConn(), new FakeConn()];
+    room.join('Ann', a);
+    room.join('Bo', b);
+    await settle(room);
+    room.fillBots(a);
+    await settle(room);
+    const bot = { name: 'bot', connected: false, bot: true };
+    expect(a.last()!.seats).toEqual([{ name: 'Ann', connected: true, bot: false }, { name: 'Bo', connected: true, bot: false }, bot, bot]);
+
+    room.disconnect(b);
+    await settle(room, T.turnMs + T.windowMs); // timers move the game on, so new states go out
+    expect(a.last()!.seats[1]).toEqual({ name: 'Bo', connected: false, bot: false });
+
+    const back = new FakeConn();
+    room.resume(b.token(), back);
+    await settle(room);
+    expect(back.last()!.seats[1]).toEqual({ name: 'Bo', connected: true, bot: false });
+  });
+
   it('the bot plays a dropped seat right away, and resume gives the full view back', async () => {
     const { room, conns } = await fullRoom('s1');
     const c = conns.find((x) => x.last()!.view.legal.length)!;
@@ -305,6 +405,17 @@ describe('disconnect and resume', () => {
     await settle(room);
     expect(tab2.errors()).toEqual([]);
     expect(tab2.last()!.seq).toBe(s.seq + 1);
+  });
+
+  it('the replaced connection is told so before it is closed, and the new one is not', async () => {
+    const { room, conns } = await fullRoom('s1');
+    const old = conns[0]!;
+    const tab2 = new FakeConn();
+    room.resume(old.token(), tab2);
+    await settle(room);
+    expect(old.closed).toBe(true);
+    expect(old.msgs.at(-1)).toEqual({ type: 'replaced' });
+    expect(tab2.msgs.some((m) => m.type === 'replaced')).toBe(false);
   });
 
   it('rejects an unknown token', async () => {

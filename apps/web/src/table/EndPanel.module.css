@@ -1,0 +1,29 @@
+/* DESIGN.md: the one place a popup may cover the table (the hand is over). */
+.dim { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(11 26 18 / 0.7); }
+.panel { width: 940px; display: grid; gap: 12px; padding: 22px 28px; border-radius: 14px; background: #173d28; box-shadow: 0 20px 60px rgb(0 0 0 / 0.5); }
+
+.head { display: flex; align-items: center; gap: 16px; }
+.head h2 { margin: 0; font: 400 36px/1 var(--font-display); }
+.big { font: 400 44px/1 var(--font-hanzi); color: var(--primary); }
+.gold { margin-left: auto; display: flex; align-items: center; gap: 8px; --tile-w: 34px; font-size: 15px; color: var(--cream-muted); }
+.hz { font: 400 18px var(--font-hanzi); color: var(--cream); }
+
+.sub { margin: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--cream-muted); font-size: 16px; }
+.sub [title] { cursor: help; text-decoration: underline dotted; text-underline-offset: 4px; }
+.winTile { display: flex; align-items: center; gap: 8px; --tile-w: 26px; }
+
+.row { display: grid; grid-template-columns: 240px 1fr; gap: 12px; align-items: center; padding: 8px 10px; border-radius: 10px; }
+/* The seat plate fits its column: a long name ends in "…", the wind and the tags keep their size. */
+.row > :first-child { width: fit-content; max-width: 100%; }
+.row > :first-child > b { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.row > :first-child > span { flex-shrink: 0; }
+.winner { background: rgb(255 255 255 / 0.07); }
+.tiles { display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap; }
+.hand { --tile-w: 28px; display: flex; gap: 2px; padding-top: 6px; }
+.tiles > div { --tile-w: 24px; } /* melds */
+.tiles > div[aria-label='Flowers'] { --tile-w: 22px; }
+
+.foot { display: flex; justify-content: space-between; align-items: center; margin-top: 4px; }
+.note { color: var(--cream-muted); font-size: 14px; }
+.newGame { font: 400 20px/1 var(--font-display); border: 0; border-radius: 8px; padding: 12px 18px; cursor: pointer; background: var(--primary); color: var(--cream); box-shadow: 0 4px 0 #a8321b; }
+.newGame:focus-visible { outline: 3px solid var(--cream); outline-offset: 3px; }

@@ -29,17 +29,27 @@ export type GameEvent =
   | { seat: Seat; type: 'anGang'; tile: null }
   | { type: 'noClaim' };
 
+/** One seat as everyone sees it, in the lobby and with each game state. */
 export interface LobbySeat {
   name: string;
+  /** False for bots, and for a human who dropped (a bot plays for them until they resume). */
   connected: boolean;
+  bot: boolean;
 }
 
 export type ServerMsg =
   /** Keep `token`: send it in `resume` to get your seat back. */
   | { type: 'joined'; code: string; token: string }
-  | { type: 'lobby'; code: string; seats: LobbySeat[] }
-  /** `event` is null for the first view of a hand and for a resume. */
-  | { type: 'state'; seq: number; view: PlayerView; event: GameEvent | null }
+  /** `you` is your own index in `seats`. It can change when an earlier seat leaves the lobby. */
+  | { type: 'lobby'; code: string; seats: LobbySeat[]; you: number }
+  /**
+   * `event` is null for the first view of a hand and for a resume. `seats` is by game seat.
+   * `timeLeftMs`: how long you have left to decide, counted from when this message is sent
+   * (a duration, not a clock time, so clock differences between machines don't matter). Null when you have nothing to decide.
+   */
+  | { type: 'state'; seq: number; view: PlayerView; event: GameEvent | null; seats: LobbySeat[]; timeLeftMs: number | null }
+  /** Another connection resumed your seat (a duplicated tab, another device). Sent just before this one is closed: don't reconnect on your own. */
+  | { type: 'replaced' }
   | { type: 'error'; reason: string };
 
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);

@@ -1,0 +1,38 @@
+.home { position: relative; height: 100%; overflow: hidden; }
+.title { position: absolute; left: 80px; top: 64px; }
+.title h1 { font-family: var(--font-display); font-weight: 400; font-size: 64px; line-height: 1.05; margin: 0; }
+.title p { margin: 8px 0 0; color: var(--cream-muted); font-size: 20px; }
+.hz { font-family: var(--font-hanzi); font-size: 28px; color: var(--cream); }
+
+.decor { position: absolute; right: 120px; top: 180px; display: grid; gap: 36px; transform: rotate(-6deg); --tile-w: 46px; }
+.wall { display: flex; gap: 6px; }
+.wall:nth-child(2) { margin-left: -40px; }
+
+.form { position: absolute; left: 80px; bottom: 80px; width: 380px; display: grid; gap: 12px; }
+.form label { color: var(--cream-muted); font-size: 15px; }
+.form input {
+  font: var(--weight-ui) 18px var(--font-ui);
+  color: #1d1a16;
+  background: var(--cream);
+  border: 0;
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+.form input:focus-visible, .form button:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+.form button {
+  font: 400 20px/1 var(--font-display);
+  border: 0;
+  border-radius: 8px;
+  padding: 14px 20px;
+  cursor: pointer;
+}
+/* Not faded: half-transparent orange on green turns brown. */
+.form button:disabled { background: rgb(0 0 0 / 0.18); color: var(--cream-muted); box-shadow: none; cursor: default; }
+.create { background: var(--primary); color: var(--cream); box-shadow: 0 4px 0 #a8321b; }
+.joinRow { display: flex; gap: 12px; }
+.joinRow input { width: 150px; font: 400 22px var(--font-display); letter-spacing: 0.2em; }
+.joinRow input::placeholder { color: #1d1a1655; }
+.join { background: transparent; color: var(--cream); box-shadow: inset 0 0 0 2px var(--cream); }
+.status { min-height: 1.4em; margin: 0; color: var(--cream); }
+/* Replaced screen: the button sits right under the message. */
+.under { position: static; margin-top: 40px; width: 260px; }
