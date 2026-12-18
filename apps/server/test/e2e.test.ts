@@ -1,11 +1,18 @@
 /** Phase 4 "done when": real sockets, a full hand, and a killed connection handed to the bot. */
-import { chooseAction } from '@mahjong/engine';
-import { afterEach, describe, expect, it } from 'vitest';
+import { chooseAction, legalActions } from '@mahjong/engine';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 import type { ServerMsg } from '../src/protocol.js';
+import { newGame } from '../src/replay.js';
 import { DEFAULT_TIMINGS } from '../src/room.js';
 import { startServer, type RunningServer } from '../src/server.js';
+import type { Store } from '../src/store.js';
 import { Client, errorMsg, isOver } from './net.js';
+
+/** Lets the server read what the clients sent (sockets are handled in later event-loop turns). */
+const spin = async () => {
+  for (let i = 0; i < 200; i++) await new Promise((r) => setImmediate(r));
+};
 
 let server: RunningServer | null = null;
 let clients: Client[] = [];
@@ -60,6 +67,95 @@ describe('over the network', () => {
     // The only error allowed: a window answer that arrived after the window had already closed.
     for (const c of cs) for (const m of c.msgs) if (m.type === 'error') expect(m.reason, `seed ${seed}`).toMatch(/^stale/);
     expect(server!.rooms.size).toBe(1); // still open: everyone is connected
+  });
+
+  it('GET /stats times every player move that reached all 4 seats, and nothing else', async () => {
+    const seed = 'net-stats';
+    const port = await boot(seed);
+    const cs = await table(port);
+    for (const c of cs) {
+      c.auto = true;
+      const first = c.states().at(-1)!;
+      if (first.view.legal.length) c.act(first);
+    }
+    await Promise.all(cs.map((c) => c.waitFor(isOver)));
+    // Every seat is connected and answers at once, so every new decision point (seq + 1) came from a player's move.
+    const lastSeq = cs[0]!.states().at(-1)!.seq;
+    const stats = (await (await fetch(`http://localhost:${port}/stats`)).json()) as Record<string, number>;
+    expect(stats.moves, `seed ${seed}`).toBe(lastSeq - 1);
+    expect(stats.p50, `seed ${seed}`).toBeGreaterThan(0);
+    expect(stats.p50, `seed ${seed}`).toBeLessThanOrEqual(stats.p99!);
+    expect(stats.p99, `seed ${seed}`).toBeLessThanOrEqual(stats.max!);
+  });
+
+  it('GET /stats leaves out bot moves', async () => {
+    const seed = 'net-stats-bots';
+    const port = await boot(seed);
+    const cs = await table(port);
+    const joined = cs[0]!.msgs.find((m) => m.type === 'joined');
+    if (joined?.type !== 'joined') throw new Error('unreachable');
+    const room = server!.rooms.get(joined.code)!;
+    // Nobody moves: every seat drops, so the bots play the whole hand at once.
+    for (const c of cs) c.ws.terminate();
+    await spin();
+    await room.idle();
+    expect(server!.rooms.size, `seed ${seed}: the hand should be over and the room closed`).toBe(0);
+    const stats = (await (await fetch(`http://localhost:${port}/stats`)).json()) as Record<string, number>;
+    expect(stats.moves, `seed ${seed}`).toBe(0);
+  });
+
+  it('GET /stats counts the wait in the room queue, in ms', async () => {
+    // A move sent while the room is still busy starting the hand (its store write held open) waits in the queue.
+    // Only the clock behind performance.now() is fake, so 500 ms "pass" exactly while the move waits.
+    vi.useFakeTimers({ toFake: ['performance'] });
+    try {
+      // A seed whose first decision is a discard: a move that reaches all 4 seats.
+      let n = 0;
+      while (!legalActions(newGame(`net-stats-queue-${n}`)).some((a) => a.type === 'discard')) n++;
+      const seed = `net-stats-queue-${n}`;
+      const first = legalActions(newGame(seed)).find((a) => a.type === 'discard')!;
+
+      let release!: () => void;
+      let startCalled!: () => void;
+      const called = new Promise<void>((r) => (startCalled = r));
+      const store: Store = {
+        start: () => {
+          startCalled();
+          return new Promise<void>((r) => (release = r));
+        },
+        append: async () => {},
+        finish: async () => {},
+        live: async () => [],
+        list: async () => [],
+        get: async () => null,
+        close: async () => {},
+      };
+      server = await startServer({ port: 0, newSeed: () => seed, store });
+      const cs: Client[] = [];
+      for (const i of [0, 1, 2, 3]) {
+        const c = new Client(server.port);
+        clients.push(c);
+        await c.open();
+        const code = cs[0]?.msgs.find((m) => m.type === 'joined');
+        c.send(i === 0 ? { type: 'create', name: 'p0' } : { type: 'join', code: (code as { code: string }).code, name: `p${i}` });
+        if (i < 3) await c.waitFor((m) => m.type === 'joined');
+        cs.push(c);
+      }
+      await called; // the 4th join is starting the hand, and its store write is held
+      const { seat, ...action } = first;
+      cs[seat]!.send({ type: 'act', seq: 1, action }); // queued behind the start
+      await spin();
+      vi.advanceTimersByTime(500);
+      release();
+      await Promise.all(cs.map((c) => c.waitFor((m) => m.type === 'state' && m.seq === 2)));
+      const stats = (await (await fetch(`http://localhost:${server.port}/stats`)).json()) as Record<string, number>;
+      expect(stats.moves, `seed ${seed}`).toBe(1);
+      // 500 ms in the queue, plus the move itself (no fake time passes during it). Microseconds would read 500000.
+      expect(stats.max, `seed ${seed}`).toBeGreaterThanOrEqual(500);
+      expect(stats.max, `seed ${seed}`).toBeLessThan(501);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('a killed connection is played by the bot, and resume gives the seat back', async () => {

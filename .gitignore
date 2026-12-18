@@ -8,3 +8,6 @@ __pycache__/
 packages/engine/bench/runs/
 test-results/
 playwright-report/
+
+# Phase 7: CPU profiles are large; loadtest/profile-summary.mjs can summarize a fresh one.
+loadtest/results/**/*.cpuprofile

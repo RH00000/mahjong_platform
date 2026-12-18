@@ -40,6 +40,8 @@ interface SeatInfo {
 export interface RoomHooks {
   onJoin(token: string, room: Room): void;
   onClose(room: Room): void;
+  /** Phase 7: a player's move went from queued to all 4 views sent, in this many ms. */
+  onMove(ms: number): void;
 }
 
 type Timer = ReturnType<typeof setTimeout>;
@@ -129,13 +131,14 @@ export class Room {
   }
 
   act(conn: Conn, seq: number, action: ClientAction): void {
+    const queuedAt = performance.now(); // "move latency" starts here, so time spent waiting in the queue counts
     this.enqueue(async () => {
       const info = this.seatOf(conn);
       if (!info) return conn.send({ type: 'error', reason: 'not in this room' });
       if (!this.state) return conn.send({ type: 'error', reason: 'the hand has not started' });
       if (seq !== this.seq) return conn.send({ type: 'error', reason: `stale: you acted on ${seq}, the game is at ${this.seq}` });
       const seat = this.seats.indexOf(info) as Seat;
-      const reason = await this.commit({ ...action, seat } as Action);
+      const reason = await this.commit({ ...action, seat } as Action, queuedAt);
       if (reason) conn.send({ type: 'error', reason });
     });
   }
@@ -226,7 +229,8 @@ export class Room {
   }
 
   /** Applies one action. Returns the engine's reason if it's illegal. */
-  private async commit(action: Action): Promise<string | null> {
+  /** `queuedAt`: set for a player's move (not a bot's), which is timed up to its broadcast. */
+  private async commit(action: Action, queuedAt?: number): Promise<string | null> {
     const s = step(this.state!, action);
     if (!s.ok) return s.reason;
     if (this.log) {
@@ -245,6 +249,8 @@ export class Room {
     if (over) this.deadlines.clear();
     else this.newDecisionPoint();
     this.broadcast(s.event);
+    // Only moves that reach all 4 seats count: an answer inside a still-open window sends one view, and counting it would flatter the numbers.
+    if (queuedAt !== undefined) this.hooks.onMove(performance.now() - queuedAt);
     if (over) await this.onOver();
     return null;
   }

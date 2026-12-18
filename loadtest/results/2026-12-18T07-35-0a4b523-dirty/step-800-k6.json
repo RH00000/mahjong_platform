@@ -1,0 +1,103 @@
+{
+    "root_group": {
+        "checks": {},
+        "name": "",
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e",
+        "groups": {}
+    },
+    "metrics": {
+        "data_received": {
+            "rate": 3925862.238695712,
+            "count": 472693795
+        },
+        "stale": {
+            "count": 1,
+            "rate": 0.008305296748597497
+        },
+        "dropped": {
+            "count": 0,
+            "rate": 0,
+            "thresholds": {
+                "count==0": false
+            }
+        },
+        "retries": {
+            "rate": 21.876151635805808,
+            "count": 2634
+        },
+        "hands": {
+            "count": 805,
+            "rate": 6.685763882620985
+        },
+        "iterations": {
+            "count": 805,
+            "rate": 6.685763882620985
+        },
+        "ws_msgs_sent": {
+            "count": 104342,
+            "rate": 866.59127334216
+        },
+        "ws_sessions": {
+            "count": 9054,
+            "rate": 75.19615676180173
+        },
+        "vus_max": {
+            "min": 800,
+            "max": 800,
+            "value": 800
+        },
+        "ws_session_duration": {
+            "avg": 77304.59423593148,
+            "med": 77622.89790000001,
+            "p(95)": 85819.207795,
+            "p(99)": 89696.245868,
+            "max": 91680.9004,
+            "count": 3220
+        },
+        "errors": {
+            "rate": 0,
+            "count": 0,
+            "thresholds": {
+                "count==0": false
+            }
+        },
+        "data_sent": {
+            "rate": 66206.26270751409,
+            "count": 7971571
+        },
+        "ws_connecting": {
+            "count": 9054,
+            "avg": 39.75138786171834,
+            "med": 2.5479,
+            "p(95)": 133.3091,
+            "p(99)": 157.24630299999927,
+            "max": 174.7244
+        },
+        "ws_msgs_received": {
+            "rate": 3318.43945297937,
+            "count": 399557
+        },
+        "move_rtt": {
+            "p(95)": 5,
+            "p(99)": 50,
+            "max": 147,
+            "count": 76782,
+            "avg": 2.929905446589044,
+            "med": 2
+        },
+        "iteration_duration": {
+            "count": 805,
+            "avg": 78089.42885378888,
+            "med": 78277.6167,
+            "p(95)": 86824.87525999999,
+            "p(99)": 89916.684284,
+            "max": 91681.4265
+        },
+        "vus": {
+            "value": 800,
+            "min": 800,
+            "max": 800
+        }
+    }
+}

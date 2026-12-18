@@ -41,7 +41,7 @@ const plainStart = (seed: string) => startGame(setup(createRng(seed), bankerOf(s
 let closed: Room[];
 const makeRoom = (seed: string | GameState) => {
   closed = [];
-  return new Room('TEST1', T, { onJoin: () => {}, onClose: (r) => closed.push(r) }, seed);
+  return new Room('TEST1', T, { onJoin: () => {}, onClose: (r) => closed.push(r), onMove: () => {} }, seed);
 };
 const settle = async (room: Room, ms = 0) => {
   await vi.advanceTimersByTimeAsync(ms);

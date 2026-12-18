@@ -1,0 +1,95 @@
+{
+    "metrics": {
+        "move_rtt": {
+            "count": 6645,
+            "avg": 2.942362678705794,
+            "med": 3,
+            "p(95)": 5,
+            "p(99)": 7,
+            "max": 36
+        },
+        "data_received": {
+            "count": 40859565,
+            "rate": 340330.65240685485
+        },
+        "iteration_duration": {
+            "avg": 75212.42788405796,
+            "med": 76080.5937,
+            "p(95)": 84367.67581999999,
+            "p(99)": 86253.92866,
+            "max": 86591.0849,
+            "count": 69
+        },
+        "ws_msgs_sent": {
+            "rate": 76.52940099372528,
+            "count": 9188
+        },
+        "dropped": {
+            "count": 337,
+            "rate": 2.806966492695409,
+            "thresholds": {
+                "count==0": true
+            }
+        },
+        "ws_sessions": {
+            "count": 1076,
+            "rate": 8.962302510801958
+        },
+        "ws_msgs_received": {
+            "count": 34938,
+            "rate": 291.008294723419
+        },
+        "iterations": {
+            "count": 69,
+            "rate": 0.5747201424213152
+        },
+        "errors": {
+            "count": 0,
+            "rate": 0,
+            "thresholds": {
+                "count==0": false
+            }
+        },
+        "hands": {
+            "count": 69,
+            "rate": 0.5747201424213152
+        },
+        "ws_connecting": {
+            "p(95)": 94.8113,
+            "p(99)": 104.65029999999999,
+            "max": 105.4781,
+            "count": 1076,
+            "avg": 27.690881784386676,
+            "med": 2.4364999999999997
+        },
+        "vus_max": {
+            "value": 200,
+            "min": 200,
+            "max": 200
+        },
+        "ws_session_duration": {
+            "max": 86589.8086,
+            "count": 276,
+            "avg": 75178.4912355072,
+            "med": 76041.9546,
+            "p(95)": 84780.12795,
+            "p(99)": 86561.51035
+        },
+        "vus": {
+            "value": 200,
+            "min": 200,
+            "max": 200
+        },
+        "data_sent": {
+            "count": 744344,
+            "rate": 6199.847676673209
+        }
+    },
+    "root_group": {
+        "checks": {},
+        "name": "",
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e",
+        "groups": {}
+    }
+}

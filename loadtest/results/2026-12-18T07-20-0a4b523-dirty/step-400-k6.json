@@ -1,0 +1,99 @@
+{
+    "metrics": {
+        "data_received": {
+            "rate": 1985585.9610562252,
+            "count": 238556695
+        },
+        "ws_session_duration": {
+            "max": 92517.5488,
+            "count": 1620,
+            "avg": 76297.55591666665,
+            "med": 76627.6997,
+            "p(95)": 85365.14668,
+            "p(99)": 89624.930859
+        },
+        "retries": {
+            "count": 722,
+            "rate": 6.009443850999841
+        },
+        "dropped": {
+            "count": 0,
+            "rate": 0,
+            "thresholds": {
+                "count==0": false
+            }
+        },
+        "vus": {
+            "min": 400,
+            "max": 400,
+            "value": 400
+        },
+        "ws_sessions": {
+            "count": 3942,
+            "rate": 32.81056462692711
+        },
+        "vus_max": {
+            "value": 400,
+            "min": 400,
+            "max": 400
+        },
+        "iterations": {
+            "count": 405,
+            "rate": 3.3709484205747033
+        },
+        "ws_msgs_received": {
+            "count": 201433,
+            "rate": 1676.593217781788
+        },
+        "ws_connecting": {
+            "avg": 14.265554819888312,
+            "med": 1.66575,
+            "p(95)": 74.03291,
+            "p(99)": 84.4274,
+            "max": 91.4392,
+            "count": 3942
+        },
+        "data_sent": {
+            "count": 4014908,
+            "rate": 33417.40192926602
+        },
+        "iteration_duration": {
+            "max": 92855.1665,
+            "count": 405,
+            "avg": 76540.70840641973,
+            "med": 76761.4219,
+            "p(95)": 85612.34857999999,
+            "p(99)": 89756.63619599998
+        },
+        "move_rtt": {
+            "count": 38712,
+            "avg": 2.2951797892126473,
+            "med": 2,
+            "p(95)": 4,
+            "p(99)": 7,
+            "max": 65
+        },
+        "hands": {
+            "count": 405,
+            "rate": 3.3709484205747033
+        },
+        "errors": {
+            "count": 0,
+            "rate": 0,
+            "thresholds": {
+                "count==0": false
+            }
+        },
+        "ws_msgs_sent": {
+            "count": 52600,
+            "rate": 437.8071282030355
+        }
+    },
+    "root_group": {
+        "name": "",
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e",
+        "groups": {},
+        "checks": {}
+    }
+}

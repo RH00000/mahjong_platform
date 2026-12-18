@@ -1,0 +1,95 @@
+{
+    "root_group": {
+        "name": "",
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e",
+        "groups": {},
+        "checks": {}
+    },
+    "metrics": {
+        "ws_msgs_sent": {
+            "count": 3299,
+            "rate": 27.48959777663
+        },
+        "errors": {
+            "rate": 0,
+            "count": 0,
+            "thresholds": {
+                "count==0": false
+            }
+        },
+        "ws_sessions": {
+            "count": 204,
+            "rate": 1.6998720662117368
+        },
+        "data_received": {
+            "count": 14949630,
+            "rate": 124570.8746921616
+        },
+        "ws_session_duration": {
+            "max": 86878.9512,
+            "count": 104,
+            "avg": 73634.15599807692,
+            "med": 76495.87045,
+            "p(95)": 83978.52579999999,
+            "p(99)": 86835.297129
+        },
+        "hands": {
+            "count": 26,
+            "rate": 0.21665036137992724
+        },
+        "vus_max": {
+            "max": 25,
+            "value": 25,
+            "min": 25
+        },
+        "ws_msgs_received": {
+            "count": 12633,
+            "rate": 105.26707751202387
+        },
+        "vus": {
+            "min": 25,
+            "max": 25,
+            "value": 25
+        },
+        "dropped": {
+            "count": 0,
+            "rate": 0,
+            "thresholds": {
+                "count==0": false
+            }
+        },
+        "data_sent": {
+            "count": 251897,
+            "rate": 2098.9836954045973
+        },
+        "ws_connecting": {
+            "p(99)": 38.4833,
+            "max": 38.4873,
+            "count": 204,
+            "avg": 10.303900490196071,
+            "med": 3.1749,
+            "p(95)": 37.3254
+        },
+        "iterations": {
+            "count": 26,
+            "rate": 0.21665036137992724
+        },
+        "move_rtt": {
+            "p(95)": 6,
+            "p(99)": 7,
+            "max": 13,
+            "count": 2406,
+            "avg": 3.598503740648379,
+            "med": 4
+        },
+        "iteration_duration": {
+            "max": 86878.9512,
+            "count": 26,
+            "avg": 73667.01971923075,
+            "med": 76511.49925,
+            "p(95)": 83665.84385,
+            "p(99)": 86166.061125
+        }
+    }
+}

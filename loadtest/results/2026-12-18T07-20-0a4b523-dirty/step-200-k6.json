@@ -1,0 +1,99 @@
+{
+    "root_group": {
+        "name": "",
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e",
+        "groups": {},
+        "checks": {}
+    },
+    "metrics": {
+        "retries": {
+            "count": 376,
+            "rate": 3.1321017674276175
+        },
+        "dropped": {
+            "count": 0,
+            "rate": 0,
+            "thresholds": {
+                "count==0": false
+            }
+        },
+        "iteration_duration": {
+            "avg": 76798.78269950248,
+            "med": 77059.1993,
+            "p(95)": 86155.3839,
+            "p(99)": 88027.199,
+            "max": 91399.9253,
+            "count": 201
+        },
+        "ws_msgs_sent": {
+            "count": 26332,
+            "rate": 219.34708441463835
+        },
+        "hands": {
+            "count": 201,
+            "rate": 1.6743416363110402
+        },
+        "iterations": {
+            "count": 201,
+            "rate": 1.6743416363110402
+        },
+        "move_rtt": {
+            "avg": 2.5732562938505983,
+            "med": 2,
+            "p(95)": 4,
+            "p(99)": 6,
+            "max": 39,
+            "count": 19384
+        },
+        "ws_session_duration": {
+            "p(95)": 85969.68030999998,
+            "p(99)": 88024.765422,
+            "max": 91399.3847,
+            "count": 804,
+            "avg": 76635.07150970145,
+            "med": 76792.80795
+        },
+        "ws_connecting": {
+            "avg": 23.22396338383843,
+            "med": 1.7677,
+            "p(95)": 111.1643,
+            "p(99)": 123.52397900000001,
+            "max": 134.6227,
+            "count": 1980
+        },
+        "data_sent": {
+            "count": 2008459,
+            "rate": 16730.579743898685
+        },
+        "ws_sessions": {
+            "count": 1980,
+            "rate": 16.493514626347558
+        },
+        "vus_max": {
+            "value": 200,
+            "min": 200,
+            "max": 200
+        },
+        "errors": {
+            "count": 0,
+            "rate": 0,
+            "thresholds": {
+                "count==0": false
+            }
+        },
+        "data_received": {
+            "count": 119291285,
+            "rate": 993703.3100723714
+        },
+        "ws_msgs_received": {
+            "count": 100833,
+            "rate": 839.9447274335877
+        },
+        "vus": {
+            "value": 200,
+            "min": 200,
+            "max": 200
+        }
+    }
+}

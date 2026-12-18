@@ -1,0 +1,14 @@
+{
+  "tables": 200,
+  "players": 800,
+  "seconds": 120,
+  "server": {
+    "moves": 8128,
+    "p50": 1.99,
+    "p95": 3.271,
+    "p99": 4.287,
+    "max": 25.279
+  },
+  "k6Exit": 99,
+  "pass": false
+}

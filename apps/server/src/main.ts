@@ -11,3 +11,14 @@ const store = await openStore({
 });
 const s = await startServer({ port: Number(process.env.PORT ?? 3000), store });
 console.log(`mahjong server on ws://localhost:${s.port} (games: http://localhost:${s.port}/games)`);
+
+// Phase 7: the load-test runner stops the server by closing its stdin, since Windows can't send a child a SIGTERM.
+// A clean exit is what lets `--cpu-prof` write its profile.
+if (process.env.EXIT_ON_STDIN_END) {
+  process.stdin.on('end', async () => {
+    await s.close();
+    await store.close();
+    process.exit(0);
+  });
+  process.stdin.resume();
+}

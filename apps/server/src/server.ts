@@ -13,8 +13,11 @@ import type { Store } from './store.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-/** GET /games (the 20 most recent) and GET /games/:id. Read-only and public, so any page may read it (CORS *). */
-const serveHttp = async (req: IncomingMessage, res: ServerResponse, store: Store | null): Promise<void> => {
+/**
+ * GET /games (the 20 most recent) and GET /games/:id. Read-only and public, so any page may read it (CORS *).
+ * Phase 7: GET /stats, the move latency of every player move since the server started, in ms.
+ */
+const serveHttp = async (req: IncomingMessage, res: ServerResponse, store: Store | null, rooms: RoomManager): Promise<void> => {
   const send = (status: number, body: unknown) => {
     res.writeHead(status, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
     res.end(JSON.stringify(body));
@@ -22,6 +25,11 @@ const serveHttp = async (req: IncomingMessage, res: ServerResponse, store: Store
   const path = new URL(req.url ?? '/', 'http://x').pathname;
   const id = /^\/games\/([^/]+)$/.exec(path)?.[1];
   try {
+    if (req.method === 'GET' && path === '/stats') {
+      const h = rooms.moveLatency;
+      const ms = (us: number) => us / 1000;
+      return send(200, { moves: h.count, p50: ms(h.percentile(50)), p95: ms(h.percentile(95)), p99: ms(h.percentile(99)), max: ms(h.max) });
+    }
     if (req.method !== 'GET' || !store) return send(404, { error: 'not found' });
     if (path === '/games') return send(200, await store.list());
     const game = id && UUID.test(id) ? await store.get(id) : null;
@@ -57,7 +65,7 @@ export interface ServerOptions {
 export const startServer = async ({ port, timings, newSeed, heartbeatMs = HEARTBEAT_MS, store }: ServerOptions): Promise<RunningServer> => {
   const rooms = new RoomManager(timings, newSeed, store);
   if (store) rooms.restore(await store.live()); // before listening: a resume can't arrive ahead of its room
-  const http = createServer((req, res) => void serveHttp(req, res, store ?? null));
+  const http = createServer((req, res) => void serveHttp(req, res, store ?? null, rooms));
   const wss = new WebSocketServer({ server: http, maxPayload: MAX_MESSAGE_BYTES });
   const alive = new WeakMap<WebSocket, boolean>();
 

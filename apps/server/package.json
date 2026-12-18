@@ -6,6 +6,7 @@
   "scripts": {
     "start": "tsx src/main.ts",
     "client": "tsx scripts/client.ts",
+    "loadtest": "tsx scripts/loadtest.ts",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json"
   },

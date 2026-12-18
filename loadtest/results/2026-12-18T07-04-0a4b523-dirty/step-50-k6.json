@@ -1,0 +1,95 @@
+{
+    "root_group": {
+        "name": "",
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e",
+        "groups": {},
+        "checks": {}
+    },
+    "metrics": {
+        "data_sent": {
+            "count": 502831,
+            "rate": 4188.940789277665
+        },
+        "dropped": {
+            "count": 0,
+            "rate": 0,
+            "thresholds": {
+                "count==0": false
+            }
+        },
+        "ws_msgs_received": {
+            "count": 25240,
+            "rate": 210.2671981667166
+        },
+        "move_rtt": {
+            "p(99)": 7,
+            "max": 19,
+            "count": 4862,
+            "avg": 3.1639243109831345,
+            "med": 3,
+            "p(95)": 5
+        },
+        "iterations": {
+            "count": 50,
+            "rate": 0.41653565405450993
+        },
+        "ws_msgs_sent": {
+            "rate": 54.874407065141135,
+            "count": 6587
+        },
+        "vus_max": {
+            "value": 50,
+            "min": 50,
+            "max": 50
+        },
+        "data_received": {
+            "count": 29891923,
+            "rate": 249021.03395504097
+        },
+        "iteration_duration": {
+            "med": 78399.93155000001,
+            "p(95)": 83407.892215,
+            "p(99)": 85671.912793,
+            "max": 87302.4683,
+            "count": 50,
+            "avg": 77406.460374
+        },
+        "vus": {
+            "value": 50,
+            "min": 50,
+            "max": 50
+        },
+        "hands": {
+            "count": 50,
+            "rate": 0.41653565405450993
+        },
+        "ws_sessions": {
+            "count": 400,
+            "rate": 3.3322852324360794
+        },
+        "ws_session_duration": {
+            "max": 87301.407,
+            "count": 200,
+            "avg": 77369.42828350005,
+            "med": 78352.59044999999,
+            "p(95)": 83475.2326,
+            "p(99)": 87271.994
+        },
+        "errors": {
+            "count": 0,
+            "rate": 0,
+            "thresholds": {
+                "count==0": false
+            }
+        },
+        "ws_connecting": {
+            "p(95)": 82.211545,
+            "p(99)": 86.60326199999997,
+            "max": 91.4877,
+            "count": 400,
+            "avg": 20.489069499999992,
+            "med": 3.0330000000000004
+        }
+    }
+}

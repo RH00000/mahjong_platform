@@ -5,6 +5,16 @@ import { initialState, reduce } from './state';
 
 const TOKEN_KEY = 'mahjong.token'; // sessionStorage: per tab, so two tabs are two players
 
+const RETRY_BASE_MS = 500;
+const RETRY_CAP_MS = 10_000;
+/**
+ * Phase 7: wait before reconnect attempt `attempt` (0 = the first retry). "Full jitter": anywhere from 0 to a
+ * ceiling that doubles each failure, up to 10 s. After a server restart every client drops at once; the random
+ * spread stops them all coming back in the same instant and overflowing the server's queue of new connections.
+ */
+export const retryDelay = (attempt: number, random: () => number = Math.random): number =>
+  random() * Math.min(RETRY_CAP_MS, RETRY_BASE_MS * 2 ** attempt);
+
 /** Owns the one WebSocket. Reconnects and resumes the seat if it drops. */
 export const useGame = (url: string = SERVER_URL) => {
   const [state, dispatch] = useReducer(reduce, sessionStorage.getItem(TOKEN_KEY), initialState);
@@ -24,11 +34,13 @@ export const useGame = (url: string = SERVER_URL) => {
     let stopped = false;
     let replaced = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    let attempt = 0; // failed tries since the last open
     const connect = () => {
       dispatch({ type: 'connecting' });
       const sock = new WebSocket(url);
       ws.current = sock;
       sock.onopen = () => {
+        attempt = 0;
         dispatch({ type: 'open' });
         if (token.current) {
           sock.send(JSON.stringify({ type: 'resume', token: token.current } satisfies ClientMsg));
@@ -42,9 +54,8 @@ export const useGame = (url: string = SERVER_URL) => {
       };
       sock.onclose = () => {
         dispatch({ type: 'closed' });
-        // shortcut: fixed 2s retry with no backoff, fine for local play; add backoff before hosting it.
         if (stopped || replaced) return; // replaced: reconnecting would take the seat back from the other tab
-        retry = setTimeout(connect, leaving.current ? 0 : 2000);
+        retry = setTimeout(connect, leaving.current ? 0 : retryDelay(attempt++));
         leaving.current = false;
       };
     };

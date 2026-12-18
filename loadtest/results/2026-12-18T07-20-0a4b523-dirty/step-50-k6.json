@@ -1,0 +1,95 @@
+{
+    "root_group": {
+        "groups": {},
+        "checks": {},
+        "name": "",
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e"
+    },
+    "metrics": {
+        "data_sent": {
+            "count": 501673,
+            "rate": 4179.673800068376
+        },
+        "ws_session_duration": {
+            "count": 200,
+            "avg": 76325.79741649998,
+            "med": 76612.26395,
+            "p(95)": 82793.74859,
+            "p(99)": 84706.95717499999,
+            "max": 84730.1052
+        },
+        "errors": {
+            "count": 0,
+            "rate": 0,
+            "thresholds": {
+                "count==0": false
+            }
+        },
+        "iteration_duration": {
+            "p(95)": 82643.37311,
+            "p(99)": 84473.866258,
+            "max": 84731.4915,
+            "count": 50,
+            "avg": 76351.58614599999,
+            "med": 76633.2806
+        },
+        "ws_msgs_received": {
+            "count": 25184,
+            "rate": 209.81975306807817
+        },
+        "ws_connecting": {
+            "p(99)": 87.67926899999996,
+            "max": 92.8063,
+            "count": 400,
+            "avg": 18.19259824999999,
+            "med": 3.4401,
+            "p(95)": 71.021
+        },
+        "hands": {
+            "count": 50,
+            "rate": 0.4165735249922137
+        },
+        "dropped": {
+            "count": 0,
+            "rate": 0,
+            "thresholds": {
+                "count==0": false
+            }
+        },
+        "vus": {
+            "value": 50,
+            "min": 50,
+            "max": 50
+        },
+        "data_received": {
+            "count": 29727571,
+            "rate": 247674.38081852612
+        },
+        "ws_msgs_sent": {
+            "count": 6582,
+            "rate": 54.83773882997501
+        },
+        "iterations": {
+            "count": 50,
+            "rate": 0.4165735249922137
+        },
+        "vus_max": {
+            "value": 50,
+            "min": 50,
+            "max": 50
+        },
+        "ws_sessions": {
+            "count": 400,
+            "rate": 3.3325881999377094
+        },
+        "move_rtt": {
+            "p(95)": 5,
+            "p(99)": 7,
+            "max": 25,
+            "count": 4858,
+            "avg": 3.3822560724578015,
+            "med": 3
+        }
+    }
+}

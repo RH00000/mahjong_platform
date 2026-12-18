@@ -1,0 +1,95 @@
+{
+    "root_group": {
+        "name": "",
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e",
+        "groups": {},
+        "checks": {}
+    },
+    "metrics": {
+        "vus_max": {
+            "max": 100,
+            "value": 100,
+            "min": 100
+        },
+        "ws_session_duration": {
+            "avg": 77239.76686559412,
+            "med": 77299.3691,
+            "p(95)": 84538.941395,
+            "p(99)": 87378.73827700001,
+            "max": 90269.2251,
+            "count": 404
+        },
+        "ws_msgs_received": {
+            "rate": 420.497480409021,
+            "count": 50476
+        },
+        "hands": {
+            "count": 101,
+            "rate": 0.8413948316291133
+        },
+        "errors": {
+            "count": 0,
+            "rate": 0,
+            "thresholds": {
+                "count==0": false
+            }
+        },
+        "ws_sessions": {
+            "count": 804,
+            "rate": 6.697836085443635
+        },
+        "ws_msgs_sent": {
+            "count": 13179,
+            "rate": 109.78952956475331
+        },
+        "iteration_duration": {
+            "p(99)": 87381.9655,
+            "max": 90270.8277,
+            "count": 101,
+            "avg": 77274.46029207922,
+            "med": 77354.2261,
+            "p(95)": 84548.8826
+        },
+        "ws_connecting": {
+            "max": 103.0613,
+            "count": 804,
+            "avg": 26.593297014925422,
+            "med": 3.66805,
+            "p(95)": 92.2623,
+            "p(99)": 102.5396
+        },
+        "iterations": {
+            "count": 101,
+            "rate": 0.8413948316291133
+        },
+        "vus": {
+            "value": 100,
+            "min": 100,
+            "max": 100
+        },
+        "dropped": {
+            "count": 0,
+            "rate": 0,
+            "thresholds": {
+                "count==0": false
+            }
+        },
+        "move_rtt": {
+            "avg": 2.961984669567019,
+            "med": 3,
+            "p(95)": 5,
+            "p(99)": 6,
+            "max": 32,
+            "count": 9654
+        },
+        "data_sent": {
+            "count": 1005484,
+            "rate": 8376.327137482846
+        },
+        "data_received": {
+            "count": 59937577,
+            "rate": 499318.490179921
+        }
+    }
+}
