@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { MotionConfig } from 'motion/react';
 import type { PlayerView, Seat } from '@mahjong/engine';
 import type { ClientAction, LobbySeat } from '@mahjong/server/src/protocol';
@@ -20,6 +20,8 @@ interface Props {
   error: string | null;
   act: (a: ClientAction) => void;
   onNewGame: () => void;
+  /** Replay page: its controls take the claim bar's place and the end panel's footer. */
+  controls?: ReactNode;
 }
 
 const STAGE_W = 1280;
@@ -37,7 +39,7 @@ const useScale = () => {
   return k;
 };
 
-export const Table = ({ view: v, seq, seats, timeLeftMs, error, act, onNewGame }: Props) => {
+export const Table = ({ view: v, seq, seats, timeLeftMs, error, act, onNewGame, controls }: Props) => {
   const k = useScale();
   const ph = v.phase;
   const acting: Seat | null = ph.kind === 'turn' ? ph.seat : ph.kind === 'claim' ? ph.from : null;
@@ -98,7 +100,7 @@ export const Table = ({ view: v, seq, seats, timeLeftMs, error, act, onNewGame }
         </div>
 
         <div className={s.actionBar}>
-          {ph.kind !== 'over' && <ClaimBar key={seq} view={v} timeLeftMs={timeLeftMs} note={error} act={act} />}
+          {controls ?? (ph.kind !== 'over' && <ClaimBar key={seq} view={v} timeLeftMs={timeLeftMs} note={error} act={act} />)}
         </div>
 
         <div className={s.me}>
@@ -109,7 +111,7 @@ export const Table = ({ view: v, seq, seats, timeLeftMs, error, act, onNewGame }
           <Melds melds={v.players[v.seat]!.melds} moving />
           <Hand key={seq} view={v} freshDraw={freshDraw} onDiscard={(tile) => act({ type: 'discard', tile })} />
         </div>
-        {ph.kind === 'over' && <EndPanel view={v} seats={seats} onNewGame={onNewGame} />}
+        {ph.kind === 'over' && <EndPanel view={v} seats={seats} onNewGame={onNewGame} controls={controls} />}
       </main>
       </StageScale.Provider>
     </div>

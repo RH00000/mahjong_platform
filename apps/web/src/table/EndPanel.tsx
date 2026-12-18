@@ -1,6 +1,7 @@
 import type { PlayerView, Seat, WinKind } from '@mahjong/engine';
 import type { LobbySeat } from '@mahjong/server/src/protocol';
 import { motion } from 'motion/react';
+import type { ReactNode } from 'react';
 import { Tile } from '../tiles/Tile';
 import { PANEL, ROW_STAGGER } from './motion';
 import { tileName } from '../tiles/faces';
@@ -12,6 +13,8 @@ interface Props {
   view: PlayerView;
   seats: LobbySeat[];
   onNewGame: () => void;
+  /** Replay page: its controls instead of the note and New game. */
+  controls?: ReactNode;
 }
 
 /** English first, hanzi beside it. Xiamen-only wins keep pinyin + a one-line explanation (DESIGN.md Voice). */
@@ -25,7 +28,7 @@ const WINS: Record<WinKind, { en: string; hz: string; explain?: string }> = {
   tianHu: { en: 'Tianhu', hz: '天胡', explain: "The banker's opening hand is already complete." },
 };
 
-export const EndPanel = ({ view: v, seats, onNewGame }: Props) => {
+export const EndPanel = ({ view: v, seats, onNewGame, controls }: Props) => {
   if (v.phase.kind !== 'over') return null;
   const { result, hands } = v.phase;
   const winner = result.winner;
@@ -79,9 +82,13 @@ export const EndPanel = ({ view: v, seats, onNewGame }: Props) => {
           </motion.div>
         ))}
         <footer className={s.foot}>
-          <span className={s.note}>This room closes in a minute.</span>
-          {/* autoFocus: Enter starts a new game */}
-          <button className={s.newGame} autoFocus onClick={onNewGame}>New game</button>
+          {controls ?? (
+            <>
+              <span className={s.note}>This room closes in a minute.</span>
+              {/* autoFocus: Enter starts a new game */}
+              <button className={s.newGame} autoFocus onClick={onNewGame}>New game</button>
+            </>
+          )}
         </footer>
       </motion.section>
     </motion.div>

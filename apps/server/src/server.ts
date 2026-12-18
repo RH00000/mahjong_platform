@@ -1,12 +1,37 @@
 /**
  * Phase 4: the WebSocket layer. One connection = one player. It parses each message,
  * hands it to that player's room, and pings every connection to notice dead ones.
+ * Phase 6: the same port answers plain HTTP for finished games, and live games come back from Redis at start.
  */
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { parseClientMsg, type ServerMsg } from './protocol.js';
 import type { Conn, Room, Timings } from './room.js';
 import { RoomManager } from './rooms.js';
+import type { Store } from './store.js';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** GET /games (the 20 most recent) and GET /games/:id. Read-only and public, so any page may read it (CORS *). */
+const serveHttp = async (req: IncomingMessage, res: ServerResponse, store: Store | null): Promise<void> => {
+  const send = (status: number, body: unknown) => {
+    res.writeHead(status, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
+    res.end(JSON.stringify(body));
+  };
+  const path = new URL(req.url ?? '/', 'http://x').pathname;
+  const id = /^\/games\/([^/]+)$/.exec(path)?.[1];
+  try {
+    if (req.method !== 'GET' || !store) return send(404, { error: 'not found' });
+    if (path === '/games') return send(200, await store.list());
+    const game = id && UUID.test(id) ? await store.get(id) : null;
+    if (game) return send(200, game);
+    send(404, { error: id ? 'no game with that id' : 'not found' });
+  } catch (e) {
+    console.error(`${req.method} ${path}:`, e);
+    send(500, { error: 'server error' });
+  }
+};
 
 const HEARTBEAT_MS = 10_000;
 /** Our biggest client message is well under this; ws would otherwise accept 100 MiB. */
@@ -25,11 +50,15 @@ export interface ServerOptions {
   newSeed?: () => string;
   /** How often every connection is pinged. Tests use a short one. */
   heartbeatMs?: number;
+  /** Phase 6: Redis + Postgres. None = games live only in memory, and there's no HTTP data. */
+  store?: Store;
 }
 
-export const startServer = ({ port, timings, newSeed, heartbeatMs = HEARTBEAT_MS }: ServerOptions): Promise<RunningServer> => {
-  const rooms = new RoomManager(timings, newSeed);
-  const wss = new WebSocketServer({ port, maxPayload: MAX_MESSAGE_BYTES });
+export const startServer = async ({ port, timings, newSeed, heartbeatMs = HEARTBEAT_MS, store }: ServerOptions): Promise<RunningServer> => {
+  const rooms = new RoomManager(timings, newSeed, store);
+  if (store) rooms.restore(await store.live()); // before listening: a resume can't arrive ahead of its room
+  const http = createServer((req, res) => void serveHttp(req, res, store ?? null));
+  const wss = new WebSocketServer({ server: http, maxPayload: MAX_MESSAGE_BYTES });
   const alive = new WeakMap<WebSocket, boolean>();
 
   wss.on('connection', (ws) => {
@@ -86,16 +115,18 @@ export const startServer = ({ port, timings, newSeed, heartbeatMs = HEARTBEAT_MS
   wss.on('close', () => clearInterval(beat));
 
   return new Promise((resolve, reject) => {
-    wss.once('error', reject);
-    wss.once('listening', () =>
+    http.once('error', reject);
+    http.listen(port, () =>
       resolve({
-        port: (wss.address() as AddressInfo).port,
+        port: (http.address() as AddressInfo).port,
         rooms,
-        close: () =>
-          new Promise<void>((done) => {
-            for (const ws of wss.clients) ws.terminate();
-            wss.close(() => done());
-          }),
+        close: async () => {
+          await rooms.stopAll(); // first, so no timer or dropped socket writes to the store after this
+          for (const ws of wss.clients) ws.terminate();
+          await new Promise<void>((done) => wss.close(() => done()));
+          http.closeAllConnections();
+          await new Promise<void>((done) => http.close(() => done()));
+        },
       }),
     );
   });

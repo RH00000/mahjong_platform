@@ -11,10 +11,13 @@
   },
   "dependencies": {
     "@mahjong/engine": "workspace:*",
+    "ioredis": "^6.2.0",
+    "pg": "^8.23.1",
     "ws": "^8.23.3"
   },
   "devDependencies": {
     "@types/node": "^24",
+    "@types/pg": "^8.23.1",
     "@types/ws": "^8.18.2",
     "tsx": "^4",
     "typescript": "^5",

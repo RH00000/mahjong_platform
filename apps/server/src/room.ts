@@ -3,12 +3,11 @@
  * through `enqueue`, a promise chain: messages, timer expiries and bot moves run one at
  * a time, in order, even once handlers start to `await` (Phase 6 storage).
  */
-import { randomBytes } from 'node:crypto';
-import {
-  applyAction, chooseAction, createRng, legalActions, responseScore, setup, startGame, viewFor,
-  type Action, type GameState, type Phase, type Seat,
-} from '@mahjong/engine';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { chooseAction, legalActions, viewFor, type Action, type GameState, type Seat } from '@mahjong/engine';
 import type { ClientAction, GameEvent, LobbySeat, ServerMsg } from './protocol.js';
+import { newGame, replay, step } from './replay.js';
+import type { LiveGame, Store } from './store.js';
 
 /** One open socket, as the room sees it. */
 export interface Conn {
@@ -47,14 +46,10 @@ type Timer = ReturnType<typeof setTimeout>;
 
 const SEATS: Seat[] = [0, 1, 2, 3];
 
-/** Another seat's 暗杠 hides its tile. Everything else in an event is public. */
+/** Another seat's æš—æ  hides its tile. Everything else in an event is public. */
 const eventFor = (ev: GameEvent | null, seat: Seat): GameEvent | null =>
   ev && ev.type === 'anGang' && ev.seat !== seat ? { seat: ev.seat, type: 'anGang', tile: null } : ev;
 
-/** An answer that leaves the same window open is not a new decision point: `seq` stays. */
-const sameWindow = (a: Phase, b: Phase): boolean =>
-  (a.kind === 'opening' && b.kind === 'opening') ||
-  (a.kind === 'claim' && b.kind === 'claim' && a.tile === b.tile && a.from === b.from && a.robKong === b.robKong);
 
 export class Room {
   readonly tokens = new Set<string>();
@@ -70,13 +65,19 @@ export class Room {
   private leaveTimers = new Map<SeatInfo, Timer>();
   private overTimer: Timer | null = null;
   private closed = false;
+  /** A stored game (seeded, with a store): its id and every action so far. */
+  private log: { id: string; seed: string; actions: Action[] } | null = null;
+  /** Rebuilt after a restart: nobody moves until a player is back, or `pauseTimer` runs out. */
+  private paused = false;
+  private pauseTimer: Timer | null = null;
 
   constructor(
     readonly code: string,
     private readonly timings: Timings,
     private readonly hooks: RoomHooks,
-    /** A seed, or (tests only) a hand-built starting state for deals seeded play never reaches. */
+    /** A seed, or (tests only) a hand-built starting state for deals seeded play never reaches; those aren't stored. */
     private readonly game: string | GameState = randomBytes(16).toString('hex'),
+    private readonly store: Store | null = null,
   ) {}
 
   // ---- Public: each call is queued ----------------------------------------------
@@ -96,7 +97,7 @@ export class Room {
       this.tokens.add(token);
       this.hooks.onJoin(token, this);
       conn.send({ type: 'joined', code: this.code, token });
-      this.startIfFull();
+      return this.startIfFull();
     });
   }
 
@@ -112,8 +113,9 @@ export class Room {
       }
       this.clearLeave(info);
       conn.send({ type: 'joined', code: this.code, token });
-      if (this.state) this.sendState(this.seats.indexOf(info) as Seat, null);
-      else this.startIfFull();
+      if (!this.state) return this.startIfFull();
+      if (this.paused) this.unpause(); // clocks first, so the state below carries the time left
+      this.sendState(this.seats.indexOf(info) as Seat, null);
     });
   }
 
@@ -122,20 +124,49 @@ export class Room {
       if (!this.seatOf(conn)) return conn.send({ type: 'error', reason: 'not in this room' });
       if (this.state) return conn.send({ type: 'error', reason: 'the hand has already started' });
       while (this.seats.length < 4) this.seats.push({ name: 'bot', token: null, conn: null });
-      this.start();
+      return this.start();
     });
   }
 
   act(conn: Conn, seq: number, action: ClientAction): void {
-    this.enqueue(() => {
+    this.enqueue(async () => {
       const info = this.seatOf(conn);
       if (!info) return conn.send({ type: 'error', reason: 'not in this room' });
       if (!this.state) return conn.send({ type: 'error', reason: 'the hand has not started' });
       if (seq !== this.seq) return conn.send({ type: 'error', reason: `stale: you acted on ${seq}, the game is at ${this.seq}` });
       const seat = this.seats.indexOf(info) as Seat;
-      const reason = this.commit({ ...action, seat } as Action);
+      const reason = await this.commit({ ...action, seat } as Action);
       if (reason) conn.send({ type: 'error', reason });
     });
+  }
+
+  /**
+   * After a restart: the game a stored room was playing, rebuilt from its action log, with its
+   * seats' tokens. Called before the server listens, so no player can be in the way.
+   */
+  restore(saved: LiveGame): void {
+    this.seats = saved.seats.map((s) => ({ ...s, conn: null }));
+    for (const s of this.seats) {
+      if (!s.token) continue;
+      this.tokens.add(s.token);
+      this.hooks.onJoin(s.token, this);
+    }
+    const r = replay(saved.seed, saved.actions);
+    this.state = r.state;
+    this.seq = r.frames.length;
+    this.log = { id: saved.id, seed: saved.seed, actions: saved.actions.slice() };
+    // Over already: the server died before the game reached Postgres.
+    if (this.state.phase.kind === 'over') return this.enqueue(() => this.onOver());
+    // Every seat looks away, so without the pause the bots would finish the game before anyone is back.
+    this.paused = true;
+    this.pauseTimer = setTimeout(() => this.enqueue(() => this.unpause()), this.timings.overGraceMs);
+  }
+
+  /** Server shutdown: stop every timer and take no more jobs. A stored game stays in Redis for the next start. */
+  stop(): Promise<void> {
+    this.closed = true;
+    this.clearTimers();
+    return this.tail;
   }
 
   disconnect(conn: Conn): void {
@@ -151,9 +182,11 @@ export class Room {
     });
   }
 
-  /** Resolves when everything queued so far has run (for tests). */
-  idle(): Promise<void> {
-    return this.tail;
+  /** Resolves when the queue is empty, counting jobs queued while it drains, like a bot's 0 ms move (for tests). */
+  async idle(): Promise<void> {
+    let t: Promise<void>;
+    do await (t = this.tail);
+    while (t !== this.tail);
   }
 
   // ---- Inside the queue -----------------------------------------------------------
@@ -174,44 +207,45 @@ export class Room {
   }
 
   /** The hand starts by itself only with 4 seats and all 4 players connected; a seat on hold waits for its player or a newcomer. */
-  private startIfFull(): void {
-    if (this.seats.length === 4 && this.seats.every((x) => x.conn)) this.start();
-    else this.sendLobby();
+  private startIfFull(): Promise<void> | void {
+    if (this.seats.length === 4 && this.seats.every((x) => x.conn)) return this.start();
+    this.sendLobby();
   }
 
-  private start(): void {
+  private async start(): Promise<void> {
     for (const info of this.seats) this.clearLeave(info);
-    const seed = this.game;
-    this.state = typeof seed === 'string' ? startGame(setup(createRng(seed), createRng(`banker-${seed}`).nextInt(4) as Seat)) : seed;
+    const g = this.game;
+    if (this.store && typeof g === 'string') {
+      this.log = { id: randomUUID(), seed: g, actions: [] };
+      await this.store.start({ code: this.code, id: this.log.id, seed: g, seats: this.seats.map(({ name, token }) => ({ name, token })) });
+    }
+    this.state = typeof g === 'string' ? newGame(g) : g;
     this.seq = 1;
     this.newDecisionPoint(); // clocks first, so the states below carry the time left
     this.broadcast(null);
   }
 
   /** Applies one action. Returns the engine's reason if it's illegal. */
-  private commit(action: Action): string | null {
-    const old = this.state!;
-    const r = applyAction(old, action);
-    if (!r.ok) return r.reason;
-    const ph = old.phase;
-    // The best answer so far in this window, counting this one: that's the event when it closes.
-    let claim: Action | null = null;
-    if (ph.kind === 'claim' || ph.kind === 'opening') {
-      claim = ph.best;
-      if (action.type !== 'pass' && (!claim || responseScore(old, action) > responseScore(old, claim))) claim = action;
+  private async commit(action: Action): Promise<string | null> {
+    const s = step(this.state!, action);
+    if (!s.ok) return s.reason;
+    if (this.log) {
+      await this.store!.append(this.code, action); // saved before anyone sees it: a restart never forgets a move a player saw
+      this.log.actions.push(action);
     }
-    this.state = r.state;
+    this.state = s.state;
     this.clearDecision(action.seat);
-    if (sameWindow(ph, r.state.phase)) {
-      this.sendState(action.seat, null); // only the one who answered sees a change
+    if (!s.event) {
+      this.sendState(action.seat, null); // same window: only the one who answered sees a change
       return null;
     }
     this.seq++;
+    const over = s.state.phase.kind === 'over';
     // Clocks first, so the states below carry the time left. At the end, nobody has anything left to decide.
-    if (r.state.phase.kind === 'over') this.deadlines.clear();
+    if (over) this.deadlines.clear();
     else this.newDecisionPoint();
-    this.broadcast(ph.kind === 'claim' || ph.kind === 'opening' ? (claim ?? { type: 'noClaim' }) : action);
-    if (r.state.phase.kind === 'over') this.onOver();
+    this.broadcast(s.event);
+    if (over) await this.onOver();
     return null;
   }
 
@@ -237,18 +271,32 @@ export class Room {
   }
 
   /** On a bot's turn or a human's timeout, the bot picks from that seat's own view. */
-  private botMove(s: Seat, seq: number): void {
+  private async botMove(s: Seat, seq: number): Promise<void> {
     if (seq !== this.seq || !this.state) return;
     const v = viewFor(this.state, s);
     if (v.legal.length === 0) return;
-    const reason = this.commit(chooseAction(v));
+    const reason = await this.commit(chooseAction(v));
     if (reason) throw new Error(`bot made an illegal move: ${reason}`); // can't happen: it picks from v.legal
   }
 
-  private onOver(): void {
+  private unpause(): void {
+    if (!this.paused) return;
+    this.paused = false;
+    if (this.pauseTimer) clearTimeout(this.pauseTimer);
+    this.pauseTimer = null;
+    this.newDecisionPoint(); // fresh clocks: time spent down isn't anyone's
+  }
+
+  private async onOver(): Promise<void> {
     for (const t of this.decisionTimers.values()) clearTimeout(t);
     this.decisionTimers.clear();
     this.overTimer = setTimeout(() => this.enqueue(() => this.close()), this.timings.overGraceMs);
+    const ph = this.state!.phase;
+    if (this.log && ph.kind === 'over') {
+      const { id, seed, actions } = this.log;
+      const players = this.publicSeats().map(({ name, bot }) => ({ name, bot }));
+      await this.store!.finish({ id, code: this.code, seed, players, actions, result: ph.result });
+    }
     this.closeIfEmpty();
   }
 
@@ -268,10 +316,15 @@ export class Room {
   private close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.clearTimers();
+    this.hooks.onClose(this);
+  }
+
+  private clearTimers(): void {
     for (const t of this.decisionTimers.values()) clearTimeout(t);
     for (const t of this.leaveTimers.values()) clearTimeout(t);
     if (this.overTimer) clearTimeout(this.overTimer);
-    this.hooks.onClose(this);
+    if (this.pauseTimer) clearTimeout(this.pauseTimer);
   }
 
   private clearDecision(s: Seat): void {

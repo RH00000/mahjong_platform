@@ -1,0 +1,22 @@
+/* Replay controls: in the claim bar's slot above the hand, and in the end panel's footer. Same buttons as the lobby. */
+.controls { display: flex; align-items: center; justify-content: center; gap: 10px; color: var(--cream); font-size: 15px; }
+.controls button {
+  font: 400 16px/1 var(--font-display);
+  border: 0;
+  border-radius: 8px;
+  padding: 10px 14px;
+  cursor: pointer;
+  color: var(--cream);
+  background: transparent;
+}
+.controls button:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+.controls button:disabled { opacity: 0.35; cursor: default; }
+.ghost { box-shadow: inset 0 0 0 2px var(--cream); }
+.play { background: var(--primary) !important; box-shadow: 0 4px 0 #a8321b; min-width: 92px; }
+.count { min-width: 120px; text-align: center; color: var(--cream-muted); }
+.count b { font: 400 18px var(--font-display); color: var(--cream); font-variant-numeric: tabular-nums; }
+
+/* Watch from: one seat at a time. Selected = cream, like the seat wind badges (not the accent: that's for the active seat). */
+.watch { display: flex; padding: 3px; gap: 2px; border-radius: 10px; background: rgb(0 0 0 / 0.2); }
+.watch button { font: var(--weight-ui) 14px var(--font-ui); padding: 7px 10px; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.watch button.on { background: var(--cream); color: #1d1a16; }

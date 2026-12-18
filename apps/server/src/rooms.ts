@@ -1,6 +1,7 @@
 /** Phase 4: finds rooms by code (to join) and by session token (to resume). */
 import { randomInt } from 'node:crypto';
-import { DEFAULT_TIMINGS, Room, type Timings } from './room.js';
+import { DEFAULT_TIMINGS, Room, type RoomHooks, type Timings } from './room.js';
+import type { LiveGame, Store } from './store.js';
 
 /** No 0/O or 1/I: codes get read aloud. */
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -9,26 +10,43 @@ const CODE_LEN = 5;
 export class RoomManager {
   private rooms = new Map<string, Room>();
   private byToken = new Map<string, Room>();
+  private readonly hooks: RoomHooks = {
+    onJoin: (token, r) => this.byToken.set(token, r),
+    onClose: (r) => {
+      this.rooms.delete(r.code);
+      for (const t of r.tokens) this.byToken.delete(t);
+    },
+  };
 
   constructor(
     private readonly timings: Timings = DEFAULT_TIMINGS,
     /** Tests pass fixed seeds; otherwise each room gets a random one. */
     private readonly newSeed?: () => string,
+    /** Phase 6: none = games live only in memory (most tests). */
+    private readonly store: Store | null = null,
   ) {}
 
   create(): Room {
     let code: string;
     do code = Array.from({ length: CODE_LEN }, () => ALPHABET[randomInt(ALPHABET.length)]).join('');
     while (this.rooms.has(code));
-    const room = new Room(code, this.timings, {
-      onJoin: (token, r) => this.byToken.set(token, r),
-      onClose: (r) => {
-        this.rooms.delete(r.code);
-        for (const t of r.tokens) this.byToken.delete(t);
-      },
-    }, this.newSeed?.());
+    const room = new Room(code, this.timings, this.hooks, this.newSeed?.(), this.store);
     this.rooms.set(code, room);
     return room;
+  }
+
+  /** After a restart: brings back the games Redis kept. */
+  restore(games: LiveGame[]): void {
+    for (const g of games) {
+      const room = new Room(g.code, this.timings, this.hooks, g.seed, this.store);
+      this.rooms.set(g.code, room);
+      room.restore(g);
+    }
+  }
+
+  /** Server shutdown: every room stops; stored games stay stored. */
+  async stopAll(): Promise<void> {
+    await Promise.all([...this.rooms.values()].map((r) => r.stop()));
   }
 
   get(code: string): Room | undefined {

@@ -4,6 +4,7 @@ import { screenOf } from './game/state';
 import { Home } from './screens/Home';
 import { Lobby } from './screens/Lobby';
 import { Replaced } from './screens/Replaced';
+import { Replay } from './screens/Replay';
 import { Table } from './table/Table';
 import { TileSheet } from './TileSheet';
 // Loaded only on ?fixture=chow: its module plays bot games as soon as it loads.
@@ -25,6 +26,11 @@ const Game = () => {
 };
 
 const params = new URLSearchParams(location.search);
+const replayId = params.get('replay');
 
-/** `?sheet` opens the tile sheet, `?fixture=chow` a two-way Chow for the E2E test (dev only). */
-export const App = () => (params.has('sheet') ? <TileSheet /> : params.get('fixture') === 'chow' ? <Suspense><Fixture /></Suspense> : <Game />);
+/** `?replay=<id>` replays a finished game. `?sheet` opens the tile sheet, `?fixture=chow` a two-way Chow for the E2E test (dev only). */
+export const App = () =>
+  replayId ? <Replay id={replayId} />
+  : params.has('sheet') ? <TileSheet />
+  : params.get('fixture') === 'chow' ? <Suspense><Fixture /></Suspense>
+  : <Game />;

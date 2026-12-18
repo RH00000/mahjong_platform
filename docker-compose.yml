@@ -1,0 +1,24 @@
+# Phase 6: the two databases. `docker compose up -d` starts them, `docker compose down` stops them (data stays in the volumes).
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: mahjong
+      POSTGRES_PASSWORD: mahjong # local dev only
+      POSTGRES_DB: mahjong
+    ports: ["5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Runs once, on the first start of an empty volume: makes the tests' own database.
+      - ./docker/postgres-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+  redis:
+    image: redis:8
+    # appendonly: Redis writes every change to disk, so live games survive Redis restarting too.
+    command: ["redis-server", "--appendonly", "yes"]
+    ports: ["6379:6379"]
+    volumes:
+      - redisdata:/data
+
+volumes:
+  pgdata:
+  redisdata:
