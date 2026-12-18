@@ -130,6 +130,7 @@ The check happens only before a draw from the head. Flower and gang replacements
 
 ## Not in v1
 
+- Matches of several hands: each game is a single hand, so the banker rotation above never comes into play yet
 - 双游 / 三游 (discarding the gold again while in 游金 for a bigger payout)
 - All scoring: 水 counts, multipliers, banker base doubling, the penalty for discarding gold
 - False wins (诈胡): the online game only shows a 胡 button when the win is valid, so this can't happen
