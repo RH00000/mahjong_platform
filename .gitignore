@@ -11,3 +11,7 @@ playwright-report/
 
 # Phase 7: CPU profiles are large; loadtest/profile-summary.mjs can summarize a fresh one.
 loadtest/results/**/*.cpuprofile
+
+# Phase 11: local secrets (SENTRY_DSN, database URLs) never go in the repo
+.env
+.env.*

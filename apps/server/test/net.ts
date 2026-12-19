@@ -17,8 +17,8 @@ export class Client {
   readonly ws: WebSocket;
   readonly closed: Promise<number>;
 
-  /** `autoPong: false` makes a client that never answers the server's pings. */
-  constructor(port: number, opts: { autoPong?: boolean } = {}) {
+  /** `autoPong: false` makes a client that never answers the server's pings. `headers`: e.g. X-Forwarded-For, to look like another IP. */
+  constructor(port: number, opts: { autoPong?: boolean; headers?: Record<string, string> } = {}) {
     this.ws = new WebSocket(`ws://localhost:${port}`, opts);
     this.closed = new Promise((res) => this.ws.on('close', (code) => res(code)));
     this.ws.on('message', (data) => {

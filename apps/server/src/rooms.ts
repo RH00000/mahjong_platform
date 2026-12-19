@@ -2,6 +2,7 @@
 import { randomInt } from 'node:crypto';
 import { createHistogram } from 'node:perf_hooks';
 import { DEFAULT_TIMINGS, Room, type RoomHooks, type Timings } from './room.js';
+import { log as defaultLog, type Logger } from './log.js';
 import type { LiveGame, Store } from './store.js';
 
 /** No 0/O or 1/I: codes get read aloud. */
@@ -13,14 +14,9 @@ export class RoomManager {
   readonly moveLatency = createHistogram();
   private rooms = new Map<string, Room>();
   private byToken = new Map<string, Room>();
-  private readonly hooks: RoomHooks = {
-    onJoin: (token, r) => this.byToken.set(token, r),
-    onClose: (r) => {
-      this.rooms.delete(r.code);
-      for (const t of r.tokens) this.byToken.delete(t);
-    },
-    onMove: (ms) => this.moveLatency.record(Math.max(1, Math.round(ms * 1000))),
-  };
+  /** Phase 11: room code -> the IP that created it, while it's open. Rooms restored after a restart have none. */
+  private owners = new Map<string, string>();
+  private readonly hooks: RoomHooks;
 
   constructor(
     private readonly timings: Timings = DEFAULT_TIMINGS,
@@ -28,14 +24,28 @@ export class RoomManager {
     private readonly newSeed?: () => string,
     /** Phase 6: none = games live only in memory (most tests). */
     private readonly store: Store | null = null,
-  ) {}
+    readonly log: Logger = defaultLog,
+  ) {
+    this.hooks = {
+      onJoin: (token, r) => this.byToken.set(token, r),
+      onClose: (r) => {
+        this.rooms.delete(r.code);
+        this.owners.delete(r.code);
+        for (const t of r.tokens) this.byToken.delete(t);
+      },
+      onMove: (ms) => this.moveLatency.record(Math.max(1, Math.round(ms * 1000))),
+      log,
+    };
+  }
 
-  create(): Room {
+  create(owner?: string): Room {
     let code: string;
     do code = Array.from({ length: CODE_LEN }, () => ALPHABET[randomInt(ALPHABET.length)]).join('');
     while (this.rooms.has(code));
     const room = new Room(code, this.timings, this.hooks, this.newSeed?.(), this.store);
     this.rooms.set(code, room);
+    if (owner) this.owners.set(code, owner);
+    this.log.info({ room: code, ip: owner }, 'room created');
     return room;
   }
 
@@ -51,6 +61,13 @@ export class RoomManager {
   /** Server shutdown: every room stops; stored games stay stored. */
   async stopAll(): Promise<void> {
     await Promise.all([...this.rooms.values()].map((r) => r.stop()));
+  }
+
+  /** Open rooms created from this IP. */
+  openBy(ip: string): number {
+    let n = 0;
+    for (const o of this.owners.values()) if (o === ip) n++;
+    return n;
   }
 
   get(code: string): Room | undefined {

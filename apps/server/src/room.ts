@@ -9,6 +9,7 @@ import {
   chooseAction, dealHand, finishHand, legalActions, startMatch, viewFor,
   type Action, type GameState, type HandOutcome, type Match, type Seat,
 } from '@mahjong/engine';
+import type { Logger } from './log.js';
 import type { ClientAction, GameEvent, LobbySeat, MatchView, ServerMsg } from './protocol.js';
 import { matchView, replayMatch, step } from './replay.js';
 import type { LiveGame, Store } from './store.js';
@@ -50,6 +51,8 @@ export interface RoomHooks {
   onClose(room: Room): void;
   /** Phase 7: a player's move went from queued to all 4 views sent, in this many ms. */
   onMove(ms: number): void;
+  /** Phase 11. */
+  log: Logger;
 }
 
 type Timer = ReturnType<typeof setTimeout>;
@@ -240,7 +243,7 @@ export class Room {
   private enqueue(fn: () => void | Promise<void>): void {
     this.tail = this.tail
       .then(() => (this.closed ? undefined : fn()))
-      .catch((e: unknown) => console.error(`room ${this.code}:`, e));
+      .catch((err: unknown) => this.hooks.log.error({ err, room: this.code }, 'room job failed'));
   }
 
   private seatOf(conn: Conn): SeatInfo | undefined {
@@ -386,6 +389,7 @@ export class Room {
       const { id, seed } = this.log;
       const players = this.publicSeats().map(({ name, bot }) => ({ name, bot }));
       await this.store!.finish({ id, code: this.code, seed, players, hands: this.hands, stacks: this.match!.stacks });
+      this.hooks.log.info({ room: this.code, id, hands: this.hands.length, players: players.map((p) => p.name) }, 'match finished');
     }
     await this.checkReady();
   }

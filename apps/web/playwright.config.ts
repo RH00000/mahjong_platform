@@ -7,6 +7,8 @@ const BOT_MS = '60';
 /** The tests' own databases (from docker compose), so test games never land in your Recent games. */
 const STORE_ENV = { DATABASE_URL: 'postgres://mahjong:mahjong@localhost:5432/mahjong_test', REDIS_URL: 'redis://localhost:6379/1' };
 const WEB_PORT = 5199;
+/** Phase 11: parallel workers all connect from localhost; the server's own tests cover the limits. */
+const NO_LIMITS = { MAX_CONNS_PER_IP: '100000', MAX_ROOMS_PER_IP: '100000', MAX_ROOMS: '100000' };
 
 export default defineConfig({
   testDir: 'e2e',
@@ -15,7 +17,7 @@ export default defineConfig({
   use: { baseURL: `http://localhost:${WEB_PORT}`, viewport: { width: 1280, height: 720 } },
   // Playwright starts both before the tests and stops them after.
   webServer: [
-    { command: 'pnpm --filter @mahjong/server start', port: SERVER_PORT, env: { PORT: String(SERVER_PORT), BOT_MS, ...STORE_ENV }, reuseExistingServer: false },
+    { command: 'pnpm --filter @mahjong/server start', port: SERVER_PORT, env: { PORT: String(SERVER_PORT), BOT_MS, ...STORE_ENV, ...NO_LIMITS }, reuseExistingServer: false },
     {
       // --bypass-lock: Vite 8 refuses a second dev server for one project, and yours may be running on 5173.
       command: `pnpm exec vite --port ${WEB_PORT} --strictPort --bypass-lock`,

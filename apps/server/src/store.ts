@@ -8,6 +8,7 @@
 import type { Action, Result } from '@mahjong/engine';
 import { Redis } from 'ioredis';
 import pg from 'pg';
+import { log as defaultLog, type Logger } from './log.js';
 
 /** Rows of `games` are v1 (one hand, dealt by `newGame`); rows of `matches` are v2 (Xiamen scoring, `replayMatch`). */
 export const RULES_VERSION = 2;
@@ -57,6 +58,8 @@ export interface Store {
   /** The 20 most recent. */
   list(): Promise<GameSummary[]>;
   get(id: string): Promise<FinishedGame | null>;
+  /** Phase 11, for GET /health: one round trip to each. Rejects (or never settles, while reconnecting) when it's down. */
+  ping(): { redis: Promise<unknown>; postgres: Promise<unknown> };
   close(): Promise<void>;
 }
 
@@ -95,12 +98,12 @@ interface Row {
 }
 const summary = (r: Row): GameSummary => ({ id: r.id, code: r.code, players: r.players, finishedAt: r.finished_at.toISOString(), rulesVersion: r.rules_version });
 
-export const openStore = async (urls: { databaseUrl: string; redisUrl: string }): Promise<Store> => {
+export const openStore = async (urls: { databaseUrl: string; redisUrl: string }, log: Logger = defaultLog): Promise<Store> => {
   const db = new pg.Pool({ connectionString: urls.databaseUrl });
   const redis = new Redis(urls.redisUrl, { lazyConnect: true });
   // Without listeners a dropped connection crashes the process (pg) or spams "unhandled" (ioredis); both reconnect on their own.
-  redis.on('error', (e: Error) => console.error(`redis: ${e.message || e.name}`));
-  db.on('error', (e) => console.error(`postgres: ${e.message}`));
+  redis.on('error', (err: Error) => log.error({ db: 'redis', err }, 'database error'));
+  db.on('error', (e) => log.error({ db: 'postgres', err: e }, 'database error'));
   try {
     await redis.connect();
     await db.query(SCHEMA);
@@ -157,6 +160,9 @@ export const openStore = async (urls: { databaseUrl: string; redisUrl: string })
       if (m) return { ...summary(m), rulesVersion: 2, seed: m.seed, hands: m.hands, stacks: m.stacks };
       const g = (await db.query<Row & { actions: Action[]; result: Result }>('SELECT * FROM games WHERE id = $1', [id])).rows[0];
       return g ? { ...summary(g), rulesVersion: 1, seed: g.seed, actions: g.actions, result: g.result } : null;
+    },
+    ping() {
+      return { redis: redis.ping(), postgres: db.query('SELECT 1') };
     },
     async close() {
       redis.disconnect();

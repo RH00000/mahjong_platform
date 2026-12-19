@@ -1,5 +1,6 @@
 import { chooseAction, dealHand, nextSeat, startMatch, type Action, type GameState, type PhaseView, type Seat } from '@mahjong/engine';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { log } from '../src/log.js';
 import type { ClientAction, ServerMsg } from '../src/protocol.js';
 import { DEFAULT_TIMINGS, Room, type Conn } from '../src/room.js';
 import { RoomManager } from '../src/rooms.js';
@@ -40,7 +41,7 @@ const plainStart = (seed: string) => dealHand(startMatch(seed)).phase.kind === '
 let closed: Room[];
 const makeRoom = (seed: string | GameState) => {
   closed = [];
-  return new Room('TEST1', T, { onJoin: () => {}, onClose: (r) => closed.push(r), onMove: () => {} }, seed);
+  return new Room('TEST1', T, { onJoin: () => {}, onClose: (r) => closed.push(r), onMove: () => {}, log }, seed);
 };
 const settle = async (room: Room, ms = 0) => {
   await vi.advanceTimersByTimeAsync(ms);

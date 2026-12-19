@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { chooseAction, dealHand, finishHand, legalActions, startMatch, viewFor, type Action, type Match } from '@mahjong/engine';
 import { Redis } from 'ioredis';
 import pg from 'pg';
+import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { replay, replayMatch, step } from '../src/replay.js';
 import { DEFAULT_TIMINGS, type Timings } from '../src/room.js';
@@ -43,7 +44,9 @@ afterEach(async () => {
 
 /** Bots answer at once (unless `timings` says otherwise), so a test only ever waits on its own humans. */
 const boot = async (newSeed: () => string, timings: Partial<Timings> = {}, st: Store = store) => {
-  const s = await startServer({ port: 0, timings: { ...DEFAULT_TIMINGS, botMs: 0, ...timings }, newSeed, store: st });
+  // The test humans move at machine speed, far past the rate limit: a clock that jumps 1 s per read keeps their bucket full.
+  let t = 0;
+  const s = await startServer({ port: 0, timings: { ...DEFAULT_TIMINGS, botMs: 0, ...timings }, newSeed, store: st, now: () => (t += 1000) });
   servers.push(s);
   return s;
 };
@@ -385,5 +388,79 @@ describe('restarting the server, two humans in different seats', () => {
 describe('without Docker', () => {
   it('says what to do when the databases are unreachable', async () => {
     await expect(openStore({ databaseUrl: DB, redisUrl: 'redis://localhost:1' })).rejects.toThrow(/Is Docker running\?/);
+  });
+});
+
+describe('shutdown (what SIGTERM runs) while moves are in flight', () => {
+  // Not waited to idle, unlike the restarts above: the bots and my auto client keep the room busy when it lands.
+  // Each K is a different point: the shutdown starts once I've seen K states.
+  it.each([3, 17, 40, 90, 160])('after %i states: the socket closes with 1012, and resume gives back the last state I saw', async (k) => {
+    const seed = `sigterm-${k}`;
+    const s1 = await boot(() => seed);
+    const { c, code, token } = await solo(s1.port);
+    c.auto = true;
+    const first = c.states().at(-1)!;
+    if (first.view.legal.length) c.act(first);
+    await c.waitFor(() => c.states().length >= k);
+    await s1.close();
+    servers = servers.filter((x) => x !== s1);
+    expect(await c.closed, `seed ${seed}`).toBe(1012);
+    const seen = c.states().at(-1)!;
+    expect(seen.match.over, `seed ${seed}: the match ended before the shutdown`).toBe(false);
+
+    // The log in Redis is exactly what I saw: no move lost, none applied that I didn't see.
+    const saved = (await store.live()).find((g) => g.code === code)!;
+    expect(replayMatch(saved.seed, saved.actions).seq, `seed ${seed}`).toBe(seen.seq);
+
+    const s2 = await boot(() => 'unused');
+    const back = await connect(s2.port);
+    back.send({ type: 'resume', token });
+    const again = (await back.waitFor((m) => m.type === 'state')) as StateMsg;
+    expect(again.seq, `seed ${seed}`).toBe(seen.seq);
+    expect(again.view, `seed ${seed}`).toEqual(seen.view);
+  });
+});
+
+describe('GET /health', () => {
+  it('200 with both databases up; still 200 once they are gone, with each reported down', async () => {
+    const s = await boot(() => 'health');
+    expect(await get(s.port, '/health')).toMatchObject({ status: 200, body: { ok: true, redis: 'up', postgres: 'up' } });
+
+    const lost = await openStore({ databaseUrl: DB, redisUrl: REDIS });
+    const s2 = await boot(() => 'health', {}, lost);
+    await lost.close(); // both connections gone: every ping now fails
+    expect(await get(s2.port, '/health')).toMatchObject({ status: 200, body: { ok: true, redis: 'down', postgres: 'down' } });
+  });
+});
+
+describe('what is public', () => {
+  it("a seat token reaches only its own player: never another player's socket, the HTTP API or the logs", async () => {
+    const logged: string[] = [];
+    const log = pino({ level: 'debug' }, { write: (line: string) => logged.push(line) });
+    let t = 0;
+    const s = await startServer({ port: 0, timings: { ...DEFAULT_TIMINGS, botMs: 0 }, newSeed: () => 'public-1', store, now: () => (t += 1000), log });
+    servers.push(s);
+    const { cs, code, tokens } = await humans(s.port, ['Ann', 'Ben']);
+    // Live, mid-match: the HTTP API has nothing yet, and Redis is the one place the tokens are kept.
+    expect(JSON.stringify((await store.live()).find((g) => g.code === code)!.seats)).toContain(tokens[0]);
+    for (const c of cs) c.auto = true;
+    for (const c of cs) {
+      const last = c.states().at(-1)!;
+      if (last.view.legal.length) c.act(last);
+    }
+    await Promise.all(cs.map((c) => c.waitFor(isMatchOver)));
+    await s.rooms.get(code)!.idle();
+
+    const heard = cs.map((c) => JSON.stringify(c.msgs));
+    expect(heard[0]).not.toContain(tokens[1]);
+    expect(heard[1]).not.toContain(tokens[0]);
+    const list = await get<GameSummary[]>(s.port, '/games');
+    const game = await get<FinishedMatch>(s.port, `/games/${list.body[0]!.id}`);
+    const stats = await get<unknown>(s.port, '/stats');
+    const health = await get<unknown>(s.port, '/health');
+    for (const body of [list.body, game.body, stats.body, health.body]) for (const tk of tokens) expect(JSON.stringify(body)).not.toContain(tk);
+    expect(logged.length).toBeGreaterThan(0); // the room, the match and every socket were logged
+    for (const tk of tokens) expect(logged.join('')).not.toContain(tk);
+    expect(game.body.players).toEqual([{ name: 'Ann', bot: false }, { name: 'Ben', bot: false }, { name: 'bot', bot: true }, { name: 'bot', bot: true }]);
   });
 });

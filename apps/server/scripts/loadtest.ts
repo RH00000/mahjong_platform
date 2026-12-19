@@ -20,6 +20,8 @@ const PORT = 3200;
 const LEVELS = (process.env.LEVELS ?? '25,50,100,200,400,800').split(',').map(Number);
 const STEP_SECONDS = Number(process.env.STEP_SECONDS ?? 120);
 const K6 = process.env.K6 ?? 'k6';
+/** Phase 11: every k6 socket comes from this one machine, so the per-IP and room limits would cut the test off. */
+const NO_LIMITS = { MAX_CONNS_PER_IP: '100000', MAX_ROOMS_PER_IP: '100000', MAX_ROOMS: '100000' };
 // Their own databases, so load games never reach the home page's recent games or the dev server's restore.
 const PG_ADMIN = 'postgres://mahjong:mahjong@localhost:5432/mahjong';
 const DATABASE_URL = 'postgres://mahjong:mahjong@localhost:5432/mahjong_load';
@@ -54,7 +56,7 @@ const startServer = async () => {
   const profile = process.env.PROFILE ? ['--cpu-prof', `--cpu-prof-dir=${outDir}`] : [];
   const child = spawn(process.execPath, [...profile, '--import', 'tsx', 'src/main.ts'], {
     cwd: serverDir,
-    env: { ...process.env, PORT: String(PORT), DATABASE_URL, REDIS_URL, EXIT_ON_STDIN_END: '1' },
+    env: { ...process.env, PORT: String(PORT), DATABASE_URL, REDIS_URL, EXIT_ON_STDIN_END: '1', ...NO_LIMITS },
     stdio: ['pipe', 'inherit', 'inherit'],
   });
   for (let i = 0; i < 100; i++) {
