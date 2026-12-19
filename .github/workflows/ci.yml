@@ -41,3 +41,25 @@ jobs:
       - uses: actions/upload-artifact@v4 # screenshots and traces of a failed run
         if: failure()
         with: { name: playwright-results, path: apps/web/test-results/, retention-days: 7 }
+
+  # The web app to GitHub Pages: only a push to main, only once both jobs above pass.
+  pages:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, e2e]
+    runs-on: ubuntu-latest
+    permissions: { pages: write, id-token: write }
+    concurrency: { group: pages, cancel-in-progress: false } # a newer deploy waits; never half-cancelled
+    environment: { name: github-pages, url: '${{ steps.deploy.outputs.page_url }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      # The game server's wss:// address, from the repo variable SERVER_URL (Settings → Secrets and variables → Actions → Variables).
+      - run: pnpm --filter @mahjong/web build --base=/mahjong_platform/
+        env: { VITE_SERVER_URL: "${{ vars.SERVER_URL || 'ws://localhost:3000' }}" }
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: apps/web/dist }
+      - uses: actions/deploy-pages@v4
+        id: deploy
