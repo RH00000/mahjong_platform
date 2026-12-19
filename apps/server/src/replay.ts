@@ -4,12 +4,12 @@
  * Pure (engine only): the browser imports this file too.
  */
 import {
-  applyAction, createRng, responseScore, setup, startGame,
-  type Action, type GameState, type Phase, type Seat,
+  applyAction, bankerBase, createRng, dealHand, finishHand, responseScore, setup, startGame, startMatch,
+  type Action, type GameState, type HandOutcome, type Match, type Phase, type Seat,
 } from '@mahjong/engine';
-import type { GameEvent } from './protocol.js';
+import type { GameEvent, MatchView } from './protocol.js';
 
-/** The deal for a seed. */
+/** v1's deal for a seed (a single hand, not a match). Kept so v1 games replay. */
 export const newGame = (seed: string): GameState =>
   startGame(setup(createRng(seed), createRng(`banker-${seed}`).nextInt(4) as Seat));
 
@@ -41,7 +41,42 @@ export interface Frame {
   event: GameEvent | null;
 }
 
-/** Every decision point from the deal (seq 1) on, and the state after the last action. */
+/** One hand of a match: its decision points, its actions, and its outcome once it's over. */
+export interface HandReplay {
+  frames: Frame[];
+  state: GameState;
+  actions: Action[];
+  outcome: HandOutcome | null;
+}
+
+/**
+ * Phase 10: a match from its seed and its actions, all hands in one flat list. A hand ends when its
+ * state is over, so the next action belongs to the next hand. `seq` counts on across hands, as in the
+ * live room. `match` is after the last finished hand; if that hand is over the next one isn't dealt yet.
+ */
+export const replayMatch = (seed: string, actions: Action[]): { hands: HandReplay[]; match: Match; seq: number } => {
+  let match = startMatch(seed);
+  const hands: HandReplay[] = [];
+  let seq = 0;
+  const deal = () => {
+    const state = dealHand(match);
+    hands.push({ frames: [{ seq: ++seq, state, event: null }], state, actions: [], outcome: null });
+  };
+  deal();
+  actions.forEach((a, i) => {
+    if (hands.at(-1)!.outcome) deal(); // throws if the match is over: nothing may follow its last hand
+    const h = hands.at(-1)!;
+    const s = step(h.state, a);
+    if (!s.ok) throw new Error(`action ${i} (hand ${hands.length - 1}) is illegal: ${s.reason}`);
+    h.state = s.state;
+    h.actions.push(a);
+    if (s.event) h.frames.push({ seq: ++seq, state: s.state, event: s.event });
+    if (s.state.phase.kind === 'over') match = (h.outcome = finishHand(match, s.state)).match;
+  });
+  return { hands, match, seq };
+};
+
+/** v1 (rules_version 1): one hand dealt by `newGame`. Every decision point from the deal (seq 1) on, and the state after the last action. */
 export const replay = (seed: string, actions: Action[]): { frames: Frame[]; state: GameState } => {
   let state = newGame(seed);
   const frames: Frame[] = [{ seq: 1, state, event: null }];
@@ -53,3 +88,21 @@ export const replay = (seed: string, actions: Action[]): { frames: Frame[]; stat
   });
   return { frames, state };
 };
+
+/**
+ * Phase 10: the match as a client sees it. The live room and the replay page both build it here, so the
+ * score panel can't differ between them. `outcomes`: every finished hand so far; `match`: after the last of them;
+ * `done`: the current hand is the last of `outcomes` (it's over).
+ */
+export const matchView = (o: {
+  id: string | null; outcomes: HandOutcome[]; match: Match; done: boolean; ready: MatchView['ready'];
+}): MatchView => ({
+  id: o.id,
+  hand: o.outcomes.length - (o.done ? 1 : 0),
+  stacks: o.match.stacks,
+  history: o.outcomes.map((x) => ({ winner: x.score?.winner ?? null, kind: x.score?.kind ?? null, delta: x.delta })),
+  score: o.done ? o.outcomes.at(-1)!.score : null,
+  next: o.done && !o.match.over ? { banker: o.match.banker, base: bankerBase(o.match.bankerStreak) } : null,
+  ready: o.ready,
+  over: o.match.over,
+});

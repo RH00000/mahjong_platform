@@ -3,7 +3,7 @@
  * Client messages are untrusted: `parseClientMsg` rebuilds them field by field (an allowlist),
  * so nothing a client adds (like a `seat`) ever reaches the room.
  */
-import type { Action, PlayerView, Seat } from '@mahjong/engine';
+import type { Action, HandScore, PlayerView, Seat, WinKind } from '@mahjong/engine';
 
 /** An action as the client sends it: the server fills in the seat from the connection. */
 type NoSeat<A> = A extends Action ? Omit<A, 'seat'> : never; // distributes over the union
@@ -16,7 +16,9 @@ export type ClientMsg =
   /** In the lobby: fill the empty seats with bots and start. */
   | { type: 'fillBots' }
   /** `seq` is the one from the view the player acted on. */
-  | { type: 'act'; seq: number; action: ClientAction };
+  | { type: 'act'; seq: number; action: ClientAction }
+  /** Phase 10: after a hand, ready for the next one; after the match, ready for a rematch. */
+  | { type: 'ready' };
 
 /**
  * What just happened, sent with each new view. Answers inside a claim window are never
@@ -37,6 +39,25 @@ export interface LobbySeat {
   bot: boolean;
 }
 
+/** Phase 10: the match around the hand, the same for every seat. */
+export interface MatchView {
+  /** The match's id once it's stored (for the replay link), null when it isn't stored. */
+  id: string | null;
+  /** The current hand's number, from 0. */
+  hand: number;
+  /** By seat, after every finished hand. */
+  stacks: number[];
+  /** One entry per finished hand. */
+  history: { winner: Seat | null; kind: WinKind | null; delta: number[] }[];
+  /** The current hand's score once it's over (null for a draw, or while it's being played). */
+  score: HandScore | null;
+  /** Who banks the next hand, and their base. Null while a hand is being played, and after the last one. */
+  next: { banker: Seat; base: number } | null;
+  /** Between hands or after the match: the seats that pressed ready, and the humans still connected. Null while a hand is being played. */
+  ready: { seats: Seat[]; humans: Seat[] } | null;
+  over: boolean;
+}
+
 export type ServerMsg =
   /** Keep `token`: send it in `resume` to get your seat back. */
   | { type: 'joined'; code: string; token: string }
@@ -46,8 +67,9 @@ export type ServerMsg =
    * `event` is null for the first view of a hand and for a resume. `seats` is by game seat.
    * `timeLeftMs`: how long you have left to decide, counted from when this message is sent
    * (a duration, not a clock time, so clock differences between machines don't matter). Null when you have nothing to decide.
+   * Between hands it's the time until the next hand deals anyway (null once you're ready). After the match there's no clock.
    */
-  | { type: 'state'; seq: number; view: PlayerView; event: GameEvent | null; seats: LobbySeat[]; timeLeftMs: number | null }
+  | { type: 'state'; seq: number; view: PlayerView; event: GameEvent | null; seats: LobbySeat[]; timeLeftMs: number | null; match: MatchView }
   /** Another connection resumed your seat (a duplicated tab, another device). Sent just before this one is closed: don't reconnect on your own. */
   | { type: 'replaced' }
   | { type: 'error'; reason: string };
@@ -107,7 +129,8 @@ export const parseClientMsg = (raw: string): ClientMsg | string => {
     case 'resume':
       return typeof m.token === 'string' ? { type: 'resume', token: m.token } : 'missing token';
     case 'fillBots':
-      return { type: 'fillBots' };
+    case 'ready':
+      return { type: m.type };
     case 'act': {
       if (!Number.isInteger(m.seq)) return 'missing seq';
       const action = parseAction(m.action);

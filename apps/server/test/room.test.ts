@@ -1,4 +1,4 @@
-import { chooseAction, createRng, nextSeat, setup, startGame, type Action, type GameState, type PhaseView, type Seat } from '@mahjong/engine';
+import { chooseAction, dealHand, nextSeat, startMatch, type Action, type GameState, type PhaseView, type Seat } from '@mahjong/engine';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ClientAction, ServerMsg } from '../src/protocol.js';
 import { DEFAULT_TIMINGS, Room, type Conn } from '../src/room.js';
@@ -34,9 +34,8 @@ class FakeConn implements Conn {
 
 const T = DEFAULT_TIMINGS;
 const noSeat = ({ seat: _, ...a }: Action) => a as ClientAction;
-const bankerOf = (seed: string) => createRng(`banker-${seed}`).nextInt(4) as Seat;
-/** Seeds whose deal has no opening window (the banker's first turn comes first). */
-const plainStart = (seed: string) => startGame(setup(createRng(seed), bankerOf(seed))).phase.kind === 'turn';
+/** Seeds whose first hand has no opening window (the banker's first turn comes first). */
+const plainStart = (seed: string) => dealHand(startMatch(seed)).phase.kind === 'turn';
 
 let closed: Room[];
 const makeRoom = (seed: string | GameState) => {
@@ -112,7 +111,7 @@ describe('lobby', () => {
     const late = new FakeConn();
     room.join('late', late);
     await settle(room);
-    expect(late.errors()).toEqual(['the hand has already started']);
+    expect(late.errors()).toEqual(['the match has already started']);
   });
 
   it('holds a dropped lobby seat for 30 s, then frees it', async () => {
@@ -237,8 +236,9 @@ describe('timers and bots', () => {
       for (let n = 0; n < 300; n++) {
         for (const c of conns) {
           const s = c.last()!;
-          const full = s.view.phase.kind === 'turn' ? T.turnMs : T.windowMs;
-          expect(s.timeLeftMs, `seed ${seed} seq ${s.seq}`).toBe(s.view.legal.length && s.view.phase.kind !== 'over' ? full : null);
+          // At the end of the hand, every human gets the ready-up's clock (nobody has pressed ready yet).
+          const full = s.view.phase.kind === 'over' ? T.nextHandMs : s.view.phase.kind === 'turn' ? T.turnMs : T.windowMs;
+          expect(s.timeLeftMs, `seed ${seed} seq ${s.seq}`).toBe(s.view.legal.length || s.view.phase.kind === 'over' ? full : null);
         }
         const k = conns.findIndex((x) => x.last()!.view.legal.length && x.last()!.view.phase.kind === 'turn');
         if (!resumed && k >= 0) {
@@ -312,33 +312,175 @@ describe('timers and bots', () => {
     expect(botWindows).toBeGreaterThan(0);
   });
 
-  it('with no human connected, the bots finish the hand at once and the room closes', async () => {
+  it('with no human connected, the bots finish the whole match at once and the room closes', async () => {
     const room = makeRoom('s1');
     const c = new FakeConn();
     room.join('me', c);
     room.fillBots(c);
     await settle(room);
     room.disconnect(c);
-    // 200 decisions at 700 ms would be 140 s; a few ms of fake time must be enough.
+    // Hundreds of decisions at 700 ms, plus 20 s ready-ups, would be minutes; a few ms of fake time must be enough.
     for (let i = 0; i < 2000 && closed.length === 0; i++) await settle(room, 1);
     expect(closed).toEqual([room]);
   });
 });
 
+/** Every seat's moves picked by the bot, to the end of the current hand. */
+const playHand = async (room: Room, conns: FakeConn[]) => {
+  while (await stepHuman(room, conns));
+  expect(conns[0]!.last()!.view.phase.kind).toBe('over');
+};
+const readyAll = async (room: Room, conns: FakeConn[]) => {
+  for (const c of conns) room.readyUp(c);
+  await settle(room);
+};
+/** Plays hands, everyone ready after each, until the match is over. Returns every hand's last state, seen from seat 0. */
+const playMatch = async (room: Room, conns: FakeConn[]): Promise<StateMsg[]> => {
+  const ends: StateMsg[] = [];
+  for (let h = 0; h < 200; h++) {
+    await playHand(room, conns);
+    ends.push(conns[0]!.last()!);
+    if (ends.at(-1)!.match.over) return ends;
+    await readyAll(room, conns);
+  }
+  throw new Error('no end after 200 hands');
+};
+
+describe('a match', () => {
+  it('hand after hand, the stacks carry over, always total 400, and the match ends at 0', async () => {
+    let hands = 0;
+    for (let i = 0; i < 4; i++) {
+      const seed = `m${i}`;
+      const { room, conns } = await fullRoom(seed);
+      const ends = await playMatch(room, conns);
+      let stacks = [100, 100, 100, 100];
+      let streak = 1; // hands the current banker has banked in a row (rules.md "Banker rotation")
+      for (const [h, m] of ends.entries()) {
+        const where = `seed ${seed}, hand ${h}`;
+        expect(m.match.hand, where).toBe(h);
+        expect(m.match.history, where).toHaveLength(h + 1);
+        const { delta, winner } = m.match.history[h]!;
+        const ph = m.view.phase;
+        expect(ph.kind === 'over' && ph.result.winner, where).toBe(winner);
+        // Each loser pays min(pay, their stack); the winner gets the sum (rules.md "Can't pay in full").
+        const score = m.match.score;
+        if (score) {
+          for (let x = 0; x < 4; x++) if (x !== winner) expect(delta[x], where).toBe(-Math.min(score.pay, stacks[x]!));
+        } else expect(delta, where).toEqual([0, 0, 0, 0]);
+        stacks = stacks.map((n, x) => n + delta[x]!);
+        expect(m.match.stacks, where).toEqual(stacks);
+        expect(stacks.reduce((a, b) => a + b, 0), where).toBe(400);
+        expect(m.match.over, where).toBe(stacks.includes(0));
+        // The banker stays on a banker win or a draw, and the base doubles; anyone else wins, the next seat banks at 16.
+        const stays = winner === null || winner === m.view.banker;
+        streak = stays ? streak + 1 : 1;
+        if (!m.match.over) {
+          expect(m.match.next, where).toEqual({ banker: stays ? m.view.banker : (m.view.banker + 1) % 4, base: 16 * 2 ** (streak - 1) });
+          expect(conns[0]!.states().find((x) => x.match.hand === h + 1)!.view.banker, where).toBe(m.match.next!.banker);
+        } else expect(m.match.next, where).toBeNull();
+      }
+      hands += ends.length;
+    }
+    expect(hands, 'at least one match went past its first hand').toBeGreaterThan(4);
+  });
+
+  it('the next hand deals once every human is ready, and shows who is ready until then', async () => {
+    const { room, conns } = await fullRoom('m0');
+    await playHand(room, conns);
+    const end = conns[0]!.last()!;
+    for (const c of conns.slice(0, 3)) room.readyUp(c);
+    await settle(room);
+    expect(conns[3]!.last()!.seq, 'dealt before the 4th was ready').toBe(end.seq);
+    expect(conns[3]!.last()!.match.ready).toEqual({ seats: [0, 1, 2], humans: [0, 1, 2, 3] });
+    expect(conns[0]!.last()!.timeLeftMs, 'a ready player has no clock').toBeNull();
+    room.readyUp(conns[3]!);
+    await settle(room);
+    const next = conns[3]!.last()!;
+    expect(next.seq).toBe(end.seq + 1);
+    expect(next.view.phase.kind).not.toBe('over');
+    expect(next.match).toMatchObject({ hand: 1, score: null, next: null, ready: null, stacks: end.match.stacks });
+  });
+
+  it('without everyone ready, the next hand deals after 20 s', async () => {
+    const { room, conns } = await fullRoom('m0');
+    await playHand(room, conns);
+    const end = conns[0]!.last()!;
+    room.readyUp(conns[0]!);
+    await settle(room, T.nextHandMs - 1);
+    expect(conns[1]!.last()!.seq).toBe(end.seq);
+    await settle(room, 1);
+    expect(conns[1]!.last()!.seq).toBe(end.seq + 1);
+    expect(conns[1]!.last()!.match.hand).toBe(1);
+  });
+
+  it('a human who drops between hands does not hold up the others, and is played by the bot', async () => {
+    const { room, conns } = await fullRoom('m0');
+    await playHand(room, conns);
+    const end = conns[0]!.last()!;
+    for (const c of conns.slice(0, 3)) room.readyUp(c);
+    await settle(room);
+    room.disconnect(conns[3]!);
+    await settle(room);
+    expect(conns[0]!.last()!.seq).toBe(end.seq + 1);
+    expect(conns[0]!.last()!.seats[3]).toMatchObject({ connected: false });
+  });
+
+  it('a resume between hands gets the score, the ready count and the clock that is really left', async () => {
+    const { room, conns } = await fullRoom('m0');
+    await playHand(room, conns);
+    const end = conns[2]!.last()!;
+    room.readyUp(conns[0]!);
+    await settle(room, 5_000);
+    const back = new FakeConn();
+    room.resume(conns[2]!.token(), back);
+    await settle(room);
+    expect(back.last()!.match).toEqual({ ...end.match, ready: { seats: [0], humans: [0, 1, 2, 3] } });
+    expect(back.last()!.timeLeftMs).toBe(T.nextHandMs - 5_000);
+  });
+
+  it('ready outside a ready-up is an error, and changes nothing', async () => {
+    const { room, conns } = await fullRoom('m0');
+    const before = conns[1]!.msgs.length;
+    room.readyUp(conns[0]!);
+    await settle(room);
+    expect(conns[0]!.errors()).toEqual(['nothing to be ready for']);
+    expect(conns[1]!.msgs.length).toBe(before);
+  });
+
+  it('a rematch starts when every connected human is ready: new seed, stacks back to 100', async () => {
+    const { room, conns } = await fullRoom('m1');
+    const ends = await playMatch(room, conns);
+    const last = ends.at(-1)!;
+    expect(last.match.next).toBeNull();
+    expect(last.timeLeftMs, 'a rematch has no clock').toBeNull();
+    room.disconnect(conns[3]!); // left: the bot takes the seat, and nobody waits for them
+    for (const c of conns.slice(0, 2)) room.readyUp(c);
+    await settle(room, T.overGraceMs - 1);
+    expect(conns[0]!.last()!.match.over, 'started before everyone connected was ready').toBe(true);
+    room.readyUp(conns[2]!);
+    await settle(room);
+    const m = conns[0]!.last()!;
+    expect(m.seq).toBe(1);
+    expect(m.match).toMatchObject({ hand: 0, stacks: [100, 100, 100, 100], history: [], over: false });
+    // A new seed: hand 0 of the rematch is not hand 0 of the first match.
+    expect(m.view.hand).not.toEqual(conns[0]!.states()[0]!.view.hand);
+    expect(closed).toEqual([]);
+  });
+});
+
 describe('closing a finished room', () => {
-  it('closes 60 s after the hand ends, even with everyone still connected', async () => {
-    const { room, conns } = await fullRoom('s1');
-    while (await stepHuman(room, conns));
-    expect(conns[0]!.last()!.view.phase.kind).toBe('over');
+  it('closes 60 s after the match ends, even with everyone still connected', async () => {
+    const { room, conns } = await fullRoom('m1');
+    await playMatch(room, conns);
     await settle(room, T.overGraceMs - 1);
     expect(closed).toEqual([]);
     await settle(room, 1);
     expect(closed).toEqual([room]);
   });
 
-  it('closes at once when the last human leaves after the hand', async () => {
-    const { room, conns } = await fullRoom('s1');
-    while (await stepHuman(room, conns));
+  it('closes at once when the last human leaves after the match', async () => {
+    const { room, conns } = await fullRoom('m1');
+    await playMatch(room, conns);
     for (const c of conns.slice(0, 3)) room.disconnect(c);
     await settle(room);
     expect(closed).toEqual([]);

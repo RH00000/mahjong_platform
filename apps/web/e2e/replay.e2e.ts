@@ -1,12 +1,16 @@
 import { chooseAction, viewFor } from '@mahjong/engine';
 import type { ServerMsg } from '@mahjong/server/src/protocol';
 // A relative path: Playwright compiles TypeScript only outside node_modules, and the package link lives inside it.
-import { replay } from '../../server/src/replay';
-import type { FinishedGame } from '@mahjong/server/src/store';
+import { replay, replayMatch } from '../../server/src/replay';
+import type { FinishedGame, FinishedMatch } from '@mahjong/server/src/store';
+import { createRequire } from 'node:module';
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { SERVER_PORT } from '../playwright.config';
+import { expectNoSpillWhenLong, expectPanel, readPanel, streaks } from './panel';
 
-/** Plays one hand (me + 3 bots, each of my moves picked by the bot) straight over the socket. */
+/** Plays a whole match (me + 3 bots, each of my moves picked by the bot, ready at once after each hand) straight over the socket. */
 const playBotGame = (name: string) =>
   new Promise<void>((done, fail) => {
     const ws = new WebSocket(`ws://localhost:${SERVER_PORT}`);
@@ -15,7 +19,8 @@ const playBotGame = (name: string) =>
     ws.onmessage = (e) => {
       const m = JSON.parse(String(e.data)) as ServerMsg;
       if (m.type === 'joined') ws.send(JSON.stringify({ type: 'fillBots' }));
-      if (m.type === 'state' && m.view.phase.kind === 'over') return (ws.close(), done());
+      if (m.type === 'state' && m.match.over) return (ws.close(), done());
+      if (m.type === 'state' && m.match.ready && !m.match.ready.seats.includes(m.view.seat)) ws.send(JSON.stringify({ type: 'ready' }));
       if (m.type === 'state' && m.view.legal.length) {
         const { seat: _, ...action } = chooseAction(m.view);
         ws.send(JSON.stringify({ type: 'act', seq: m.seq, action }));
@@ -23,7 +28,7 @@ const playBotGame = (name: string) =>
     };
   });
 
-test('a finished game is listed on Home and replays move by move', async ({ page }) => {
+test('a finished match is listed on Home and replays move by move, hand by hand', async ({ page }) => {
   const name = `Replay ${Date.now() % 100000}`;
   await playBotGame(name);
 
@@ -35,10 +40,14 @@ test('a finished game is listed on Home and replays move by move', async ({ page
 
   // What the page should show, worked out here from the same saved game.
   const id = page.url().split('=')[1]!;
-  const game = (await (await fetch(`http://localhost:${SERVER_PORT}/games/${id}`)).json()) as FinishedGame;
-  const { frames } = replay(game.seed, game.actions);
+  const game = (await (await fetch(`http://localhost:${SERVER_PORT}/games/${id}`)).json()) as FinishedMatch;
+  const { hands } = replayMatch(game.seed, game.hands.flat());
   const K = 8; // move 9
-  expect(frames.length, 'the hand is long enough for this test').toBeGreaterThan(K);
+  // The first hand long enough for this (a hand can be a 2-move instant win). A new hand opens at move 1, so only the bar's ▶ shows.
+  const L = hands.findIndex((h) => h.frames.length > K);
+  expect(L, 'a hand long enough for this test').toBeGreaterThanOrEqual(0);
+  for (let i = 0; i < L; i++) await page.getByRole('button', { name: 'Next hand' }).click();
+  const { frames } = hands[L]!;
   const st = frames[K]!.state;
 
   // The ponds hold exactly that move's discards.
@@ -64,8 +73,119 @@ test('a finished game is listed on Home and replays move by move', async ({ page
   await end.getByRole('button', { name: 'Previous move' }).click();
   await expect(end).toBeHidden();
 
+  // Every hand: its move count is the engine's, and its last move shows its score.
+  const hand = page.getByText(/^Hand \d+ \/ \d+$/);
+  expect(hands.length, 'a match of more than one hand').toBeGreaterThan(1);
+  await page.goto(`/?replay=${id}`); // back to hand 1, which the steps above may have left
+  const k = streaks(hands);
+  for (const [i, h] of hands.entries()) {
+    if (i > 0) await end.getByRole('button', { name: 'Next hand' }).click(); // the controls are in the end panel now
+    await expect(hand).toHaveText(`Hand ${i + 1} / ${hands.length}`);
+    await expect(count).toHaveText(`Move 1 / ${h.frames.length}`); // each hand opens at its first move
+    for (let k = 0; k < h.frames.length; k++) await page.keyboard.press('ArrowRight'); // stops at the last move
+    await expect(end, `hand ${i + 1} ends on its last move`).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Exit' }), 'one set of controls: none behind the panel').toHaveCount(1);
+    await expect(end.getByText(new RegExp(`^Hand ${i + 1} ·`))).toBeVisible();
+    expectPanel(await readPanel(end), i, h, k[i]!, false); // changes, stacks and the tally, as the players saw them
+    if (i === 0) {
+      // A window wider than 16:9 leaves green beside the stage: the backdrop must cover that too, edge to edge.
+      await page.setViewportSize({ width: 1800, height: 720 });
+      const under = (x: number) => page.evaluate((px) => document.elementFromPoint(px, 360)?.className ?? '', x);
+      expect(await under(3), 'left edge').toContain('_dim_');
+      expect(await under(1796), 'right edge').toContain('_dim_');
+      await page.screenshot({ path: test.info().outputPath('replay-end.png') });
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await expectNoSpillWhenLong(end);
+    }
+  }
+
+  // The standings link for a hand opens it directly.
+  await page.goto(`/?replay=${id}&hand=${hands.length - 1}`);
+  await expect(hand).toHaveText(`Hand ${hands.length} / ${hands.length}`);
+
+  // Autoplay speed, on a fake clock: 1× steps every 700 ms, 4× every 175 ms, 0.5× every 1400 ms.
+  // dispatchEvent, not click: the paused clock freezes animations mid-flight, so a click aimed at a point can hit a frozen tile,
+  // and a normal click waits for animation frames to see the button is still.
+  /**
+   * React sets the next step's timer in an effect that runs a moment after the screen updates, on a real (not faked) task.
+   * Wait for those tasks before moving the clock, or the timer may not exist yet. Two rounds: render, then its effects.
+   */
+  const settle = () => page.evaluate(async () => {
+    for (let i = 0; i < 2; i++) await new Promise((r) => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); });
+  });
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00') });
+  await page.goto(`/?replay=${id}&hand=${L}`); // the long hand from above, so it doesn't end mid-check
+  await expect(count).toHaveText(/^Move 1 \//);
+    await settle();
+  await page.clock.pauseAt(new Date('2026-01-01T01:00:00')); // from here, time moves only when the test says so
+  const speed = page.getByRole('button', { name: /^Speed / });
+  await expect(speed).toHaveText('1×');
+  await page.getByRole('button', { name: 'Play', exact: true }).dispatchEvent('click');
+  await expect(page.getByRole('button', { name: 'Pause' }), 'Play was pressed').toBeVisible();
+  await settle();
+  await page.clock.runFor(699);
+  await expect(count).toHaveText(/^Move 1 \//);
+    await settle();
+  await page.clock.runFor(1);
+  await expect(count).toHaveText(/^Move 2 \//);
+    await settle();
+  await speed.dispatchEvent('click'); // 2×
+  await settle();
+  await speed.dispatchEvent('click'); // 4×
+  await settle();
+  await expect(speed).toHaveText('4×');
+  await page.screenshot({ path: test.info().outputPath('replay-speed.png') });
+  // One step at a time: React draws each move between timer ticks, outside the fake clock.
+  for (let m = 3; m <= 6; m++) {
+    await page.clock.runFor(174);
+    await expect(count).toHaveText(new RegExp(`^Move ${m - 1} /`)); // not yet
+    await settle();
+    await page.clock.runFor(1);
+    await expect(count).toHaveText(new RegExp(`^Move ${m} /`));
+    await settle();
+  }
+  await speed.dispatchEvent('click'); // wraps to 0.5×
+  await settle();
+  await expect(speed).toHaveText('0.5×');
+  await page.clock.runFor(1399);
+  await expect(count).toHaveText(/^Move 6 \//); // not yet
+    await settle();
+  await page.clock.runFor(1);
+  await expect(count).toHaveText(/^Move 7 \//);
+    await settle();
+
   await page.getByRole('button', { name: 'Exit' }).click();
   await expect(page.getByLabel('Your name')).toBeVisible();
+});
+
+test('an old v1 single-hand game still replays', async ({ page }) => {
+  // A real v1 game (from the server's golden fixtures), put in the games table the way v1 stored it.
+  const g = (JSON.parse(readFileSync(new URL('../../server/test/fixtures/v1-games.json', import.meta.url), 'utf8')) as { seed: string; actions: never[]; result: unknown }[])
+    .find((x) => x.actions.length > 20)!;
+  // pg is the server's dependency, not the web app's: load it from there.
+  const { Client } = createRequire(new URL('../../server/package.json', import.meta.url))('pg') as {
+    Client: new (o: { connectionString: string }) => { connect(): Promise<void>; query(q: string, v: unknown[]): Promise<unknown>; end(): Promise<void> };
+  };
+  const db = new Client({ connectionString: 'postgres://mahjong:mahjong@localhost:5432/mahjong_test' });
+  await db.connect();
+  const id = randomUUID();
+  await db.query('INSERT INTO games (id, code, seed, players, actions, result) VALUES ($1, $2, $3, $4, $5, $6)', [
+    id, 'OLDV1', g.seed, JSON.stringify([0, 1, 2, 3].map((i) => ({ name: `v1 ${i}`, bot: i > 0 }))), JSON.stringify(g.actions), JSON.stringify(g.result),
+  ]);
+  await db.end();
+
+  const game = (await (await fetch(`http://localhost:${SERVER_PORT}/games/${id}`)).json()) as FinishedGame;
+  expect(game.rulesVersion).toBe(1);
+  const { frames } = replay(game.seed, g.actions);
+  await page.goto(`/?replay=${id}`);
+  await expect(page.getByText(/^Move \d+ \/ \d+$/)).toHaveText(`Move 1 / ${frames.length}`);
+  await expect(page.getByText(/^Hand \d+ \/ \d+$/)).toHaveCount(0); // one hand: no hand picker
+  await page.getByRole('button', { name: 'Next move' }).click();
+  for (let k = 1; k < frames.length - 1; k++) await page.keyboard.press('ArrowRight');
+  const end = page.getByRole('dialog', { name: 'End of hand' });
+  await expect(end).toBeVisible();
+  await expect(end.getByLabel('Score')).toHaveCount(0); // v1 had no scoring
+  await expect(page.locator('[title="水 left in the match"]')).toHaveCount(0);
 });
 
 test('an unknown replay id says so', async ({ page }) => {

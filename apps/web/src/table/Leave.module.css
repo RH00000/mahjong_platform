@@ -1,0 +1,7 @@
+/* Same look as the Rules button beside it. Yes uses the accent: it's the one that acts. */
+.leave, .yes { min-height: 40px; padding: 8px 12px; border: 0; border-radius: 8px; background: rgb(0 0 0 / 0.25); color: var(--cream); font: var(--weight-ui-strong) 15px var(--font-ui); cursor: pointer; }
+.yes { background: var(--primary); }
+.leave:focus-visible, .yes:focus-visible { outline: 3px solid var(--cream); outline-offset: 2px; }
+/* Narrow and stacked, so it stays clear of the top seat's tiles. */
+.ask { width: 250px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 10px; border-radius: 10px; background: rgb(11 26 18 / 0.9); font-size: 15px; }
+.ask > span { grid-column: 1 / -1; line-height: 1.35; }

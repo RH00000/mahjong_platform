@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import type { GameSummary } from '@mahjong/server/src/store';
 import { HTTP_URL } from '../config';
 import { Tile } from '../tiles/Tile';
+import { RulesDrawer } from '../rules/RulesDrawer';
 import s from './Home.module.css';
 
 const RECENT = 5;
@@ -86,6 +87,7 @@ export const Home = ({ ready, busy, error, create, join }: Props) => {
       </form>
 
       <Recent />
+      <RulesDrawer />
     </main>
   );
 };

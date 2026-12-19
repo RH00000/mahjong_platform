@@ -10,7 +10,7 @@ Be the first to complete a hand of **5 sets + 1 pair** (17 tiles).
 - Sets you made by calling a discard count too.
 - No seven pairs, no thirteen orphans.
 
-There's no scoring yet: a hand ends with a winner, or with a draw.
+A hand ends with a winner, or with a draw. A match is several hands, scored (see Scoring below).
 
 ## The tiles
 
@@ -78,8 +78,36 @@ Special wins at the very start of the hand:
 
 If nobody has won when only 16 tiles are left in the wall, the hand ends in a draw. The number under the wall counts down to it. [Exact rules →](rules.md#draw-game-臭庄--流局)
 
+## Scoring
+
+A match is one 考: everyone starts with **100 水**, and hands are played until someone has 0. The banker stays when they win or the hand is a draw; otherwise the next player banks.
+
+When someone wins, **each of the other three pays them (base + 水) × multiplier**. The discarder pays the same as the others.
+- **Base:** 8. For the banker, 16, doubling for every hand they stay banker (16, 32, 64…).
+- **水** is counted in the winner's hand: each flower 1 (a full set of 4 counts 8 instead), each gold 1, and these sets:
+
+| Set | Suits | Winds, dragons |
+|---|---|---|
+| Pong (called) | 0 | 1 |
+| Concealed pung | 1 | 2 |
+| Kong (called or added) | 2 | 3 |
+| Concealed Kong | 3 | 4 |
+
+- **Multiplier**, one per win:
+
+| Win | × |
+|---|---|
+| Win on a discard | 1 |
+| Self-drawn, Robbing the Kong | 2 |
+| Youjin, Qiangjin, Tianhu, Sanjindao right after the deal | 4 |
+| Sanjindao on the last turn | 3 |
+
+A player who owes more than they have pays what's left. A draw pays nothing.
+
+After each hand the panel shows the sum and everyone's change. Press **Next hand**: it deals once everyone is ready, or after 20 seconds. After the last hand, the standings show who won, and **Rematch** starts a new match with the same table.
+
+[Exact rules →](rules.md#scoring)
+
 ## Not in the game yet
 
-Scoring and 双游 / 三游. [rules.md →](rules.md#not-in-v1)
-
-Each game is one hand: "New game" starts a fresh table, so the banker never passes on.
+双游 / 三游. [rules.md →](rules.md#not-in-v1--v2)

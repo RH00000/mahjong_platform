@@ -1,6 +1,6 @@
 /* DESIGN.md: the one place a popup may cover the table (the hand is over). */
 .dim { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(11 26 18 / 0.7); }
-.panel { width: 940px; display: grid; gap: 12px; padding: 22px 28px; border-radius: 14px; background: #173d28; box-shadow: 0 20px 60px rgb(0 0 0 / 0.5); }
+.panel { zoom: var(--k, 1); /* the stage's scale; zoom, since motion owns transform */ width: 1040px; display: grid; gap: 10px; padding: 20px 28px; border-radius: 14px; background: #173d28; box-shadow: 0 20px 60px rgb(0 0 0 / 0.5); }
 
 .head { display: flex; align-items: center; gap: 16px; }
 .head h2 { margin: 0; font: 400 36px/1 var(--font-display); }
@@ -12,18 +12,39 @@
 .sub [title] { cursor: help; text-decoration: underline dotted; text-underline-offset: 4px; }
 .winTile { display: flex; align-items: center; gap: 8px; --tile-w: 26px; }
 
-.row { display: grid; grid-template-columns: 240px 1fr; gap: 12px; align-items: center; padding: 8px 10px; border-radius: 10px; }
+/* The tally: (base + each 水 item) × multiplier = pay, in one strip (your pick A). */
+.tally { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 8px 12px; border-radius: 10px; background: rgb(255 255 255 / 0.05); --tile-w: 18px; }
+.label { font-size: 14px; color: var(--cream-muted); }
+.op { font: 400 18px/1 var(--font-display); }
+.plus { display: flex; align-items: center; gap: 6px; }
+.chip { display: flex; flex-direction: column; align-items: center; padding: 3px 9px; border-radius: 8px; background: #0f2d1d; }
+.chip b { font: 400 20px/1.1 var(--font-display); }
+.chip > span { display: flex; align-items: center; gap: 4px; font-size: 13px; color: var(--cream-muted); white-space: nowrap; }
+.chip .hz { color: var(--cream-muted); }
+.total { margin-left: auto; font: 400 28px/1 var(--font-display); }
+
+.row { display: grid; grid-template-columns: 190px minmax(0, 1fr) 80px 56px; gap: 12px; align-items: center; padding: 6px 10px; border-radius: 10px; }
+.noScore { grid-template-columns: 190px minmax(0, 1fr); }
+.cols { padding-block: 0; font-size: 13px; color: var(--cream-muted); }
+.cols > :nth-child(n + 3) { text-align: right; }
 /* The seat plate fits its column: a long name ends in "…", the wind and the tags keep their size. */
 .row > :first-child { width: fit-content; max-width: 100%; }
 .row > :first-child > b { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .row > :first-child > span { flex-shrink: 0; }
 .winner { background: rgb(255 255 255 / 0.07); }
-.tiles { display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap; }
-.hand { --tile-w: 28px; display: flex; gap: 2px; padding-top: 6px; }
-.tiles > div { --tile-w: 24px; } /* melds */
-.tiles > div[aria-label='Flowers'] { --tile-w: 22px; }
+.tiles { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+.hand { --tile-w: 26px; display: flex; gap: 2px; padding-top: 6px; }
+.tiles > div { --tile-w: 22px; } /* melds */
+.tiles > div[aria-label='Flowers'] { --tile-w: 20px; }
+.delta { text-align: right; font: 400 24px/1 var(--font-display); font-variant-numeric: tabular-nums; color: var(--cream-muted); }
+.up { color: var(--cream); }
+.stack { text-align: right; font: 400 18px/1 var(--font-display); font-variant-numeric: tabular-nums; }
 
-.foot { display: flex; justify-content: space-between; align-items: center; margin-top: 4px; }
-.note { color: var(--cream-muted); font-size: 14px; }
-.newGame { font: 400 20px/1 var(--font-display); border: 0; border-radius: 8px; padding: 12px 18px; cursor: pointer; background: var(--primary); color: var(--cream); box-shadow: 0 4px 0 #a8321b; }
-.newGame:focus-visible { outline: 3px solid var(--cream); outline-offset: 3px; }
+.foot { display: flex; align-items: center; gap: 16px; margin-top: 4px; min-height: 48px; }
+/* The replay's controls (the footer's only child there): wrap to a second line rather than run past the panel. */
+.foot > :only-child { flex: 1; flex-wrap: wrap; row-gap: 8px; }
+.note { margin-right: auto; color: var(--cream-muted); font-size: 14px; }
+.ready { color: var(--cream-muted); font-size: 15px; }
+.cta { font: 400 20px/1 var(--font-display); border: 0; border-radius: 8px; padding: 12px 18px; cursor: pointer; background: var(--primary); color: var(--cream); box-shadow: 0 4px 0 #a8321b; }
+.cta:disabled { cursor: default; background: #0f2d1d; box-shadow: none; font: var(--weight-ui-strong) 16px var(--font-ui); }
+.cta:focus-visible { outline: 3px solid var(--cream); outline-offset: 3px; }

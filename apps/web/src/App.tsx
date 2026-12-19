@@ -21,16 +21,17 @@ const Game = () => {
     case 'replaced':
       return <Replaced playHere={g.playHere} />;
     case 'table':
-      return <Table view={st.view!} seq={st.seq!} seats={st.seats} timeLeftMs={st.timeLeftMs} error={st.error} act={g.act} onNewGame={g.leave} />;
+      return <Table view={st.view!} seq={st.seq!} seats={st.seats} timeLeftMs={st.timeLeftMs} error={st.error} act={g.act}
+        match={st.match} onReady={g.ready} onLeave={g.leave} />;
   }
 };
 
 const params = new URLSearchParams(location.search);
 const replayId = params.get('replay');
 
-/** `?replay=<id>` replays a finished game. `?sheet` opens the tile sheet, `?fixture=chow` a two-way Chow for the E2E test (dev only). */
+/** `?replay=<id>[&hand=<n>]` replays a finished game. `?sheet` opens the tile sheet, `?fixture=chow` a two-way Chow for the E2E test (dev only). */
 export const App = () =>
-  replayId ? <Replay id={replayId} />
+  replayId ? <Replay id={replayId} hand={Number(params.get('hand') ?? 0)} />
   : params.has('sheet') ? <TileSheet />
   : params.get('fixture') === 'chow' ? <Suspense><Fixture /></Suspense>
   : <Game />;

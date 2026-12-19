@@ -4,7 +4,7 @@
  * the server's view already says what's legal.
  */
 import type { PlayerView } from '@mahjong/engine';
-import type { GameEvent, LobbySeat, ServerMsg } from '@mahjong/server/src/protocol';
+import type { GameEvent, LobbySeat, MatchView, ServerMsg } from '@mahjong/server/src/protocol';
 
 export type Pending = 'create' | 'join' | 'resume' | null;
 
@@ -21,6 +21,8 @@ export interface ClientState {
   seq: number | null;
   view: PlayerView | null;
   event: GameEvent | null;
+  /** Phase 10: the match around the hand, from the latest state. */
+  match: MatchView | null;
   /** From the latest state: how long I had left to decide when it arrived. Null when I have nothing to decide. */
   timeLeftMs: number | null;
   error: string | null;
@@ -37,11 +39,11 @@ export type LocalMsg =
   | { type: 'dismissError' }
   /** Take the seat back from the other tab. */
   | { type: 'playHere' }
-  /** New game after a hand: forget the room and the seat, back to the home screen. */
+  /** Leave after the match: forget the room and the seat, back to the home screen. */
   | { type: 'leave' };
 
 export const initialState = (token: string | null): ClientState => ({
-  conn: 'connecting', pending: null, code: null, token, seats: [], you: null, seq: null, view: null, event: null, timeLeftMs: null, error: null, replaced: false,
+  conn: 'connecting', pending: null, code: null, token, seats: [], you: null, seq: null, view: null, event: null, match: null, timeLeftMs: null, error: null, replaced: false,
 });
 
 export const reduce = (s: ClientState, m: ServerMsg | LocalMsg): ClientState => {
@@ -66,7 +68,7 @@ export const reduce = (s: ClientState, m: ServerMsg | LocalMsg): ClientState => 
     case 'lobby':
       return { ...s, code: m.code, seats: m.seats, you: m.you };
     case 'state':
-      return { ...s, seq: m.seq, view: m.view, event: m.event, seats: m.seats, timeLeftMs: m.timeLeftMs, error: null };
+      return { ...s, seq: m.seq, view: m.view, event: m.event, match: m.match, seats: m.seats, timeLeftMs: m.timeLeftMs, error: null };
     case 'error':
       // A failed resume: the seat is gone, so forget it and go back to the home screen.
       if (s.pending === 'resume') return { ...initialState(null), conn: s.conn, error: m.reason };

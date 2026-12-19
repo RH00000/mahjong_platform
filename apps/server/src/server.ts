@@ -102,6 +102,7 @@ export const startServer = async ({ port, timings, newSeed, heartbeatMs = HEARTB
       }
       if (!room) return err('join a room first');
       if (m.type === 'fillBots') room.fillBots(conn);
+      else if (m.type === 'ready') room.readyUp(conn);
       else room.act(conn, m.seq, m.action);
     });
     // Without a listener, a socket error (e.g. an oversized message) would crash the whole process.

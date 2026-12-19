@@ -83,6 +83,8 @@ export const useGame = (url: string = SERVER_URL) => {
     create: useCallback((name: string) => send({ type: 'create', name }), [send]),
     join: useCallback((code: string, name: string) => send({ type: 'join', code, name }), [send]),
     fillBots: useCallback(() => send({ type: 'fillBots' }), [send]),
+    /** Next hand, or (after the match) rematch. */
+    ready: useCallback(() => send({ type: 'ready' }), [send]),
     act: useCallback((action: ClientAction) => { if (seq !== null) send({ type: 'act', seq, action }); }, [send, seq]),
     dismissError: useCallback(() => dispatch({ type: 'dismissError' }), []),
     /** After being replaced: reconnect, and the resume takes the seat back. */
@@ -90,7 +92,7 @@ export const useGame = (url: string = SERVER_URL) => {
       dispatch({ type: 'playHere' });
       reconnect.current();
     }, []),
-    /** The server allows one room per connection, so a new game needs a fresh one. */
+    /** Leave the room for good (the seat becomes a bot's). The server allows one room per connection, so a new one needs a fresh connection. */
     leave: useCallback(() => {
       dispatch({ type: 'leave' });
       token.current = null; // so the reconnect doesn't resume the old seat

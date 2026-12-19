@@ -1,10 +1,10 @@
-import type { PlayerView, Seat, WinKind } from '@mahjong/engine';
-import type { LobbySeat } from '@mahjong/server/src/protocol';
+import type { PlayerView, Reason, Seat, WinKind } from '@mahjong/engine';
+import type { LobbySeat, MatchView } from '@mahjong/server/src/protocol';
 import { motion } from 'motion/react';
 import type { ReactNode } from 'react';
 import { Tile } from '../tiles/Tile';
+import { Countdown } from './ClaimBar';
 import { PANEL, ROW_STAGGER } from './motion';
-import { tileName } from '../tiles/faces';
 import { isGoldTile, sortTiles } from './layout';
 import { Flowers, Melds, nameOf, SeatPlate } from './parts';
 import s from './EndPanel.module.css';
@@ -12,13 +12,19 @@ import s from './EndPanel.module.css';
 interface Props {
   view: PlayerView;
   seats: LobbySeat[];
-  onNewGame: () => void;
-  /** Replay page: its controls instead of the note and New game. */
+  /** Null for a v1 single-hand replay: no scoring then. */
+  match: MatchView | null;
+  timeLeftMs: number | null;
+  /** Next hand (between hands). */
+  onReady: () => void;
+  /** After the last hand: open the final standings. */
+  onStandings: () => void;
+  /** Replay page: its controls instead of the footer. */
   controls?: ReactNode;
 }
 
 /** English first, hanzi beside it. Xiamen-only wins keep pinyin + a one-line explanation (DESIGN.md Voice). */
-const WINS: Record<WinKind, { en: string; hz: string; explain?: string }> = {
+export const WINS: Record<WinKind, { en: string; hz: string; explain?: string }> = {
   pingHu: { en: 'Win on a discard', hz: '平胡' },
   ziMo: { en: 'Self-drawn', hz: '自摸' },
   qiangGang: { en: 'Robbing the Kong', hz: '抢杠' },
@@ -28,7 +34,23 @@ const WINS: Record<WinKind, { en: string; hz: string; explain?: string }> = {
   tianHu: { en: 'Tianhu', hz: '天胡', explain: "The banker's opening hand is already complete." },
 };
 
-export const EndPanel = ({ view: v, seats, onNewGame, controls }: Props) => {
+const SETS = {
+  peng: ['Pong', '碰'], anKe: ['Concealed pung', '暗刻'], mingGang: ['Kong', '明杠'], jiaGang: ['Added Kong', '加杠'], anGang: ['Concealed Kong', '暗杠'],
+} as const;
+
+/** One 水 item of the tally: a picture of the set's tile where there is one, then what it is. */
+const Item = ({ r }: { r: Reason }) => {
+  let label: ReactNode;
+  if (r.what === 'flower') label = `${r.count} flower${r.count > 1 ? 's' : ''}`;
+  else if (r.what === 'flowerSet') label = r.set === 'seasons' ? 'Season set' : 'Flower set';
+  else if (r.what === 'gold') label = <>{r.count} Gold <span className={s.hz}>金</span></>;
+  else label = <><Tile id={r.tile * 4} /> {SETS[r.what][0]} <span className={s.hz}>{SETS[r.what][1]}</span></>;
+  return <span className={s.chip}><b>{r.shui}</b><span>{label}</span></span>;
+};
+
+const signed = (n: number) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
+
+export const EndPanel = ({ view: v, seats, match, timeLeftMs, onReady, onStandings, controls }: Props) => {
   if (v.phase.kind !== 'over') return null;
   const { result, hands } = v.phase;
   const winner = result.winner;
@@ -39,6 +61,12 @@ export const EndPanel = ({ view: v, seats, onNewGame, controls }: Props) => {
   const winTile = result.winner === null ? undefined : result.tile;
   const from = result.winner === null ? undefined : result.from;
   const whose = (x: Seat) => (x === v.seat ? 'your' : `${nameOf(seats, x)}’s`);
+  const score = match?.score ?? null;
+  const delta = match?.history[match.hand]?.delta;
+  const ready = match?.ready ?? null;
+  const imReady = ready?.seats.includes(v.seat) ?? false;
+  const readyCount = ready ? ready.humans.filter((x) => ready.seats.includes(x)).length : 0;
+  const next = match?.next ?? null;
 
   return (
     <motion.div className={s.dim} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={PANEL}>
@@ -47,7 +75,7 @@ export const EndPanel = ({ view: v, seats, onNewGame, controls }: Props) => {
           <span className={s.big}>{winner === null ? '流局' : '胡'}</span>
           <h2>{winner === null ? 'Draw game' : `${nameOf(seats, winner)} wins!`}</h2>
           <span className={s.gold}>
-            Gold <span className={s.hz}>金</span> <Tile id={v.goldIndicator} gold />
+            {match && `Hand ${match.hand + 1} · `}Gold <span className={s.hz}>金</span> <Tile id={v.goldIndicator} gold />
           </span>
         </header>
         <p className={s.sub}>
@@ -58,13 +86,28 @@ export const EndPanel = ({ view: v, seats, onNewGame, controls }: Props) => {
               {winTile !== undefined && <span className={s.winTile}>· winning tile <Tile id={winTile} /></span>}
             </>
           ) : (
-            'The wall ran down to 16 tiles with no winner.'
+            'The wall ran down to 16 tiles with no winner. Nobody pays.'
           )}
         </p>
+        {score && (
+          // The rules.md formula, written out: (base + 水) × multiplier = what each of the other three pays.
+          <div className={s.tally} aria-label="Score">
+            <span className={s.label}>Each pays</span>
+            <span className={s.op}>(</span>
+            <span className={s.chip}><b>{score.base}</b><span>{score.winner === v.banker ? 'banker base' : 'base'}</span></span>
+            {score.reasons.map((r, i) => <span key={i} className={s.plus}><span className={s.op}>+</span><Item r={r} /></span>)}
+            <span className={s.op}>) × {score.multiplier}</span>
+            <span className={s.label}>{WINS[score.kind].en.toLowerCase()}</span>
+            <span className={s.total}>= {score.pay}</span>
+          </div>
+        )}
+        {match && <div className={`${s.row} ${s.cols}`} aria-hidden>
+          <span /><span /><span>This hand</span><span>Stack</span>
+        </div>}
         {order.map((x, i) => (
           <motion.div
             key={x}
-            className={`${s.row} ${x === winner ? s.winner : ''}`}
+            className={`${s.row} ${match ? '' : s.noScore} ${x === winner ? s.winner : ''}`}
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ ...PANEL, delay: 0.1 + i * ROW_STAGGER }}
@@ -79,16 +122,30 @@ export const EndPanel = ({ view: v, seats, onNewGame, controls }: Props) => {
               <Melds melds={v.players[x]!.melds} />
               <Flowers ids={v.players[x]!.flowers} />
             </div>
+            {match && delta && <>
+              <b className={`${s.delta} ${delta[x]! > 0 ? s.up : ''}`} aria-label={`${nameOf(seats, x)} this hand`}>{signed(delta[x]!)}</b>
+              <span className={s.stack} aria-label={`${nameOf(seats, x)} stack`}>{match.stacks[x]}</span>
+            </>}
           </motion.div>
         ))}
         <footer className={s.foot}>
-          {controls ?? (
+          {controls ?? (!match ? null : match.over ? (
             <>
-              <span className={s.note}>This room closes in a minute.</span>
-              {/* autoFocus: Enter starts a new game */}
-              <button className={s.newGame} autoFocus onClick={onNewGame}>New game</button>
+              <span className={s.note}>That was the last hand: someone has run out of 水.</span>
+              {/* autoFocus: Enter opens the standings */}
+              <button className={s.cta} autoFocus onClick={onStandings}>See standings</button>
             </>
-          )}
+          ) : (
+            <>
+              <span className={s.note}>
+                {next && `Next hand: ${next.banker === v.seat ? 'you bank' : `${nameOf(seats, next.banker)} banks`}, base ${next.base}.`}
+              </span>
+              {ready && <span className={s.ready}>{readyCount} / {ready.humans.length} ready</span>}
+              {timeLeftMs !== null && <Countdown key={timeLeftMs} ms={timeLeftMs} />}
+              {/* autoFocus: Enter is ready */}
+              <button className={s.cta} autoFocus disabled={imReady} onClick={onReady}>{imReady ? 'Waiting for others…' : 'Next hand'}</button>
+            </>
+          ))}
         </footer>
       </motion.section>
     </motion.div>

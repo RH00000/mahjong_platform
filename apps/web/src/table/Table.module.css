@@ -7,6 +7,8 @@
 .plate b { font-weight: var(--weight-ui-strong); }
 .active { background: var(--primary); }
 .wind { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 5px; background: var(--cream); color: #1d1a16; font: 400 22px/1 var(--font-hanzi); }
+.stack { display: flex; align-items: baseline; gap: 3px; font: 400 17px/1 var(--font-display); font-variant-numeric: tabular-nums; }
+.shui { font: 400 18px/1 var(--font-hanzi); color: var(--cream-muted); }
 .tag { font-size: 13px; background: rgb(0 0 0 / 0.25); border-radius: 5px; padding: 1px 7px; }
 
 /* Other seats */
@@ -41,6 +43,9 @@
 .wall { display: flex; gap: 2px; margin: 6px 0 3px; }
 .wall i { width: 8px; height: 11px; border-radius: 2px; background: linear-gradient(#f0bd5e, var(--tile-back)); box-shadow: 0 2px 0 var(--tile-face-shade); }
 .wall i.gone { background: none; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12); }
+
+/* The end panel's layer: fixed to the window (it's portaled to <body>), under the Rules drawer (19) and its buttons (20). */
+.overlay { position: fixed; inset: 0; z-index: 15; }
 
 /* Reserved for the claim bar (step 6), so nothing shifts when it appears. */
 .actionBar { position: absolute; left: 50%; top: 516px; transform: translateX(-50%); height: 60px; width: 900px; display: grid; place-items: center; color: var(--cream-muted); font-size: 15px; }

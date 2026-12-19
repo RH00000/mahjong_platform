@@ -1,17 +1,19 @@
 /**
  * Phase 6 "done when": restarting the server mid-game resumes it, and any finished game replays
  * move by move. Real Postgres + Redis from `docker compose up -d` (a test database, Redis db 1).
+ * Phase 10: a game is a match. It's stored as one `matches` row and replays hand by hand; v1 rows in `games` still load.
  */
 import { randomUUID } from 'node:crypto';
-import { chooseAction, legalActions, viewFor, type Action } from '@mahjong/engine';
+import { readFileSync } from 'node:fs';
+import { chooseAction, dealHand, finishHand, legalActions, startMatch, viewFor, type Action, type Match } from '@mahjong/engine';
 import { Redis } from 'ioredis';
 import pg from 'pg';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { newGame, replay, step } from '../src/replay.js';
+import { replay, replayMatch, step } from '../src/replay.js';
 import { DEFAULT_TIMINGS, type Timings } from '../src/room.js';
 import { startServer, type RunningServer } from '../src/server.js';
-import { openStore, type FinishedGame, type GameSummary, type Store } from '../src/store.js';
-import { Client, isOver, type StateMsg } from './net.js';
+import { openStore, type FinishedGame, type FinishedHand, type FinishedMatch, type GameSummary, type Store } from '../src/store.js';
+import { Client, isMatchOver, isOver, type StateMsg } from './net.js';
 
 const DB = process.env.TEST_DATABASE_URL ?? 'postgres://mahjong:mahjong@localhost:5432/mahjong_test';
 const REDIS = process.env.TEST_REDIS_URL ?? 'redis://localhost:6379/1';
@@ -24,7 +26,7 @@ beforeEach(async () => {
   store = await openStore({ databaseUrl: DB, redisUrl: REDIS }); // fails with "Is Docker running?" if not
   const db = new pg.Client({ connectionString: DB });
   await db.connect();
-  await db.query('TRUNCATE games');
+  await db.query('TRUNCATE games, matches');
   await db.end();
   const r = new Redis(REDIS);
   await r.flushdb();
@@ -73,10 +75,10 @@ const playUntil = async (s: RunningServer, code: string, cs: Client[], stop: (m:
   for (;;) {
     await s.rooms.get(code)!.idle();
     const live = (await store.live())[0];
-    if (!live) throw new Error('the hand ended (and was saved) before the restart point');
-    const r = replay(live.seed, live.actions);
-    const seq = r.frames.length;
-    if (r.state.phase.kind === 'over') throw new Error(`seed ${live.seed}: the hand ended before the restart point`);
+    if (!live) throw new Error('the match ended (and was saved) before the restart point');
+    const r = replayMatch(live.seed, live.actions);
+    const seq = r.seq;
+    if (r.hands.at(-1)!.state.phase.kind === 'over') throw new Error(`seed ${live.seed}: the hand ended before the restart point`);
     await Promise.all(cs.map((c) => c.waitFor((m) => m.type === 'state' && m.seq === seq)));
     const deciding = cs
       .map((c) => ({ c, m: c.states().filter((m) => m.seq === seq).at(-1)! }))
@@ -120,50 +122,62 @@ const spin = async () => {
 };
 
 describe('finished games', () => {
-  it('every finished game is saved, and its log replays it move by move', async () => {
+  it('every finished match is saved, and its log replays it hand by hand, move by move', async () => {
     let n = 0;
     const s = await boot(() => `store-${n++}`);
+    let hands = 0;
     for (let g = 0; g < 30; g++) {
       const seed = `store-${g}`;
       const { c, code } = await solo(s.port);
       c.auto = true;
       const first = c.states().at(-1)!;
       if (first.view.legal.length) c.act(first);
-      await c.waitFor(isOver);
+      const last = (await c.waitFor(isMatchOver)) as StateMsg;
       await s.rooms.get(code)!.idle(); // the Postgres write runs after the last state is sent
       c.ws.terminate();
 
       const list = await get<GameSummary[]>(s.port, '/games');
       const summary = list.body.find((x) => x.code === code);
-      expect(summary, `seed ${seed}`).toBeDefined();
-      const { status, body } = await get<FinishedGame>(s.port, `/games/${summary!.id}`);
+      expect(summary, `seed ${seed}`).toMatchObject({ rulesVersion: 2 });
+      const { status, body } = await get<FinishedMatch>(s.port, `/games/${summary!.id}`);
       expect(status).toBe(200);
-      expect(body.seed).toBe(seed);
+      expect(body).toMatchObject({ seed, rulesVersion: 2, stacks: last.match.stacks });
       expect(body.players).toEqual([{ name: 'me', bot: false }, ...Array(3).fill({ name: 'bot', bot: true })]);
 
-      // The replay shows, at every decision point, exactly what the live game showed.
-      const { frames, state } = replay(body.seed, body.actions);
+      // The replay shows, at every decision point of every hand, exactly what the live match showed.
+      const r = replayMatch(body.seed, body.hands.flat());
+      expect(r.hands.map((h) => h.actions), `seed ${seed}`).toEqual(body.hands);
+      expect(r.match, `seed ${seed}`).toMatchObject({ over: true, stacks: body.stacks });
       const firstOfEach = new Map<number, StateMsg>();
       for (const m of c.states()) if (!firstOfEach.has(m.seq)) firstOfEach.set(m.seq, m);
+      const frames = r.hands.flatMap((h) => h.frames);
       expect([...firstOfEach.keys()], `seed ${seed}`).toEqual(frames.map((f) => f.seq));
       for (const f of frames) expect(viewFor(f.state, 0), `seed ${seed}, seq ${f.seq}`).toEqual(firstOfEach.get(f.seq)!.view);
-      expect(state.phase.kind === 'over' && state.phase.result, `seed ${seed}`).toEqual(body.result);
+      hands += body.hands.length;
     }
-    expect(await store.live()).toEqual([]); // finished games leave nothing in Redis
-  });
+    expect(hands, 'some match had more than one hand').toBeGreaterThan(30);
+    expect(await store.live()).toEqual([]); // finished matches leave nothing in Redis
+  }, 120_000);
 
-  it('a game that ended just before the server died is saved when it comes back', async () => {
-    // Rigged: Redis holds a finished game that never reached Postgres (death between the two writes).
+  it('a match that ended just before the server died is saved when it comes back', async () => {
+    // Rigged: Redis holds a finished match that never reached Postgres (death between the two writes).
     const seed = 'crash-1';
-    let st = newGame(seed);
-    const actions: Action[] = [];
-    while (st.phase.kind !== 'over') {
-      const a = chooseAction(viewFor(st, legalActions(st)[0]!.seat));
-      const r = step(st, a);
-      if (!r.ok) throw new Error(r.reason);
-      st = r.state;
-      actions.push(a);
+    let m: Match = startMatch(seed);
+    const hands: Action[][] = [];
+    while (!m.over) {
+      let st = dealHand(m);
+      const actions: Action[] = [];
+      while (st.phase.kind !== 'over') {
+        const a = chooseAction(viewFor(st, legalActions(st)[0]!.seat));
+        const r = step(st, a);
+        if (!r.ok) throw new Error(r.reason);
+        st = r.state;
+        actions.push(a);
+      }
+      hands.push(actions);
+      m = finishHand(m, st).match;
     }
+    const actions = hands.flat();
     const id = randomUUID();
     await store.start({ code: 'CRASH', id, seed, seats: [{ name: 'a', token: 'tok' }, ...Array(3).fill({ name: 'bot', token: null })] });
     for (const a of actions) await store.append('CRASH', a);
@@ -173,15 +187,14 @@ describe('finished games', () => {
     const { status, body } = await get<FinishedGame>(s.port, `/games/${id}`);
     expect(status).toBe(200);
     expect(body).toEqual({
-      id, code: 'CRASH', seed, actions,
+      id, code: 'CRASH', seed, hands, stacks: m.stacks, rulesVersion: 2,
       players: [{ name: 'a', bot: false }, ...Array(3).fill({ name: 'bot', bot: true })],
-      result: st.phase.kind === 'over' && st.phase.result,
       finishedAt: expect.any(String),
     });
     expect(await store.live()).toEqual([]);
   });
 
-  it('nobody comes back after a restart: when the grace runs out, the bots finish it and it is saved', async () => {
+  it('nobody comes back after a restart: when the grace runs out, the bots finish the match and it is saved', async () => {
     const s1 = await boot(() => 'grace-1');
     const { cs, code } = await humans(s1.port, ['Ann']);
     await playUntil(s1, code, cs, (_, log) => log.length >= 4);
@@ -190,7 +203,8 @@ describe('finished games', () => {
 
     // A zero grace: the pause ends on the next tick, with no one connected.
     const s2 = await boot(() => 'unused', { overGraceMs: 0 });
-    for (let i = 0; i < 50 && (await store.live()).length > 0; i++) await spin();
+    // A whole match of bot moves, each saved to Redis first: let the event loop run until it's stored.
+    for (let i = 0; i < 5000 && (await store.live()).length > 0; i++) await spin();
     expect(await store.live()).toEqual([]);
     const list = await get<GameSummary[]>(s2.port, '/games');
     expect(list.body.map((g) => g.code)).toEqual([code]);
@@ -226,9 +240,38 @@ describe('finished games', () => {
   });
 });
 
+describe('v1 games', () => {
+  it('a v1 row (one hand) still loads, as rules version 1, and lists beside the matches', async () => {
+    // A real v1 log (test/fixtures/v1-games.json), inserted the way v1 stored it: no rules_version column given.
+    const [g] = JSON.parse(readFileSync(new URL('./fixtures/v1-games.json', import.meta.url), 'utf8')) as Pick<FinishedHand, 'seed' | 'actions' | 'result'>[];
+    const id = randomUUID();
+    const db = new pg.Client({ connectionString: DB });
+    await db.connect();
+    await db.query('INSERT INTO games (id, code, seed, players, actions, result) VALUES ($1, $2, $3, $4, $5, $6)', [
+      id, 'OLDV1', g!.seed, JSON.stringify([{ name: 'a', bot: false }]), JSON.stringify(g!.actions), JSON.stringify(g!.result),
+    ]);
+    await db.end();
+    const s = await boot(() => 'v1-list');
+    const { c, code } = await solo(s.port);
+    c.auto = true;
+    const first = c.states().at(-1)!;
+    if (first.view.legal.length) c.act(first);
+    await c.waitFor(isMatchOver);
+    await s.rooms.get(code)!.idle();
+
+    const list = await get<GameSummary[]>(s.port, '/games');
+    expect(list.body.map((x) => [x.code, x.rulesVersion])).toEqual([[code, 2], ['OLDV1', 1]]);
+    const { body } = await get<FinishedHand>(s.port, `/games/${id}`);
+    expect(body).toMatchObject({ rulesVersion: 1, seed: g!.seed, actions: g!.actions, result: g!.result });
+    const { state } = replay(body.seed, body.actions);
+    expect(state.phase.kind === 'over' && state.phase.result).toMatchObject(body.result);
+  });
+});
+
 describe('restarting the server', () => {
   it('mid-game: the player gets the same seat, seq and view back, and nothing moved while the server was down', async () => {
-    const seed = 'restart-1';
+    // restart-2: the first of restart-1.. whose first hand lasts past my 4th decision (Phase 10 deals hand 0 from `${seed}/0`).
+    const seed = 'restart-2';
     const s1 = await boot(() => seed);
     const { c, code, token } = await solo(s1.port);
     // My first 3 decisions by hand (the bots answer at once), then stop at the 4th.
@@ -261,16 +304,45 @@ describe('restarting the server', () => {
     const full = first.view.phase.kind === 'turn' ? DEFAULT_TIMINGS.turnMs : DEFAULT_TIMINGS.windowMs;
     expect(first.timeLeftMs).toBeGreaterThan(full - 1000);
 
-    // And the game plays on to the end, then is saved like any other.
+    // And the match plays on to the end, then is saved like any other.
     back.auto = true;
     back.act(first);
-    const over = (await back.waitFor(isOver)) as StateMsg;
+    const over = (await back.waitFor(isMatchOver)) as StateMsg;
     await s2.rooms.get(code)!.idle();
     const list = await get<GameSummary[]>(s2.port, '/games');
     expect(list.body.map((g) => g.code)).toEqual([code]);
-    const game = await get<FinishedGame>(s2.port, `/games/${list.body[0]!.id}`);
-    expect(replay(game.body.seed, game.body.actions).frames.length).toBe(over.seq);
+    const game = await get<FinishedMatch>(s2.port, `/games/${list.body[0]!.id}`);
+    expect(replayMatch(game.body.seed, game.body.hands.flat()).seq).toBe(over.seq);
+    expect(game.body.stacks).toEqual(over.match.stacks);
     expect(await store.live()).toEqual([]);
+  });
+
+  it('between hands: the score and the ready-up come back, with a fresh 20 s, and the next hand deals', async () => {
+    const seed = 'restart-between';
+    const s1 = await boot(() => seed);
+    const { c, code, token } = await solo(s1.port);
+    c.auto = true;
+    c.autoReady = false;
+    const first = c.states().at(-1)!;
+    if (first.view.legal.length) c.act(first);
+    const end = (await c.waitFor(isOver)) as StateMsg;
+    expect(end.match.over, `seed ${seed}: the match ended in one hand`).toBe(false);
+    await s1.rooms.get(code)!.idle();
+    await s1.close();
+    servers = servers.filter((x) => x !== s1);
+
+    const s2 = await boot(() => 'unused');
+    await spin();
+    const back = await connect(s2.port);
+    back.send({ type: 'resume', token });
+    const again = (await back.waitFor((m) => m.type === 'state')) as StateMsg;
+    expect(again.seq).toBe(end.seq);
+    expect(again.view).toEqual(end.view);
+    expect(again.match).toEqual({ ...end.match, ready: { seats: [], humans: [0] } });
+    expect(again.timeLeftMs).toBeGreaterThan(DEFAULT_TIMINGS.nextHandMs - 1000);
+    back.send({ type: 'ready' });
+    const next = (await back.waitFor((m) => m.type === 'state' && m.seq === end.seq + 1)) as StateMsg;
+    expect(next.match.hand).toBe(1);
   });
 });
 
@@ -279,8 +351,8 @@ describe('restarting the server, two humans in different seats', () => {
     // On Ann's or Ben's own turn.
     { name: 'on a turn', seed: 'two-1', stop: (m: StateMsg, log: Action[]) => m.view.phase.kind === 'turn' && log.length >= 6 },
     // Inside a claim window that already has a pass logged: seq didn't move for it, so the replay must not count it.
-    // two-4: the first of two-1..two-8 where this point comes up before the hand ends (rare: a human must hold a claim while a bot passes).
-    { name: 'mid claim window', seed: 'two-4', stop: (m: StateMsg, log: Action[]) => m.view.phase.kind === 'claim' && log.at(-1)!.type === 'pass' },
+    // two-9: the first of two-1..two-9 where this point comes up before the hand ends (rare: a human must hold a claim while a bot passes).
+    { name: 'mid claim window', seed: 'two-9', stop: (m: StateMsg, log: Action[]) => m.view.phase.kind === 'claim' && log.at(-1)!.type === 'pass' },
   ];
 
   it.each(POINTS)('$name: each gets their own seat, seq and view back', async ({ seed, stop }) => {

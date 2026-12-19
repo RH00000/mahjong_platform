@@ -1,9 +1,8 @@
 /** Phase 4 "done when": real sockets, a full hand, and a killed connection handed to the bot. */
-import { chooseAction, legalActions } from '@mahjong/engine';
+import { chooseAction, dealHand, legalActions, startMatch } from '@mahjong/engine';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 import type { ServerMsg } from '../src/protocol.js';
-import { newGame } from '../src/replay.js';
 import { DEFAULT_TIMINGS } from '../src/room.js';
 import { startServer, type RunningServer } from '../src/server.js';
 import type { Store } from '../src/store.js';
@@ -75,6 +74,7 @@ describe('over the network', () => {
     const cs = await table(port);
     for (const c of cs) {
       c.auto = true;
+      c.autoReady = false; // stop at the end of the hand: the next deal isn't a player's move
       const first = c.states().at(-1)!;
       if (first.view.legal.length) c.act(first);
     }
@@ -95,11 +95,11 @@ describe('over the network', () => {
     const joined = cs[0]!.msgs.find((m) => m.type === 'joined');
     if (joined?.type !== 'joined') throw new Error('unreachable');
     const room = server!.rooms.get(joined.code)!;
-    // Nobody moves: every seat drops, so the bots play the whole hand at once.
+    // Nobody moves: every seat drops, so the bots play the whole match at once.
     for (const c of cs) c.ws.terminate();
     await spin();
     await room.idle();
-    expect(server!.rooms.size, `seed ${seed}: the hand should be over and the room closed`).toBe(0);
+    expect(server!.rooms.size, `seed ${seed}: the bots should have finished the match and the room closed`).toBe(0);
     const stats = (await (await fetch(`http://localhost:${port}/stats`)).json()) as Record<string, number>;
     expect(stats.moves, `seed ${seed}`).toBe(0);
   });
@@ -111,9 +111,9 @@ describe('over the network', () => {
     try {
       // A seed whose first decision is a discard: a move that reaches all 4 seats.
       let n = 0;
-      while (!legalActions(newGame(`net-stats-queue-${n}`)).some((a) => a.type === 'discard')) n++;
+      while (!legalActions(dealHand(startMatch(`net-stats-queue-${n}`))).some((a) => a.type === 'discard')) n++;
       const seed = `net-stats-queue-${n}`;
-      const first = legalActions(newGame(seed)).find((a) => a.type === 'discard')!;
+      const first = legalActions(dealHand(startMatch(seed))).find((a) => a.type === 'discard')!;
 
       let release!: () => void;
       let startCalled!: () => void;
@@ -186,8 +186,11 @@ describe('over the network', () => {
     expect(view.view.seat, `seed ${seed}`).toBe(2);
     expect(view.event).toBeNull();
     back.auto = true;
-    if (view.view.legal.length) back.act(view);
-    await Promise.all([c0, c1, c3, back].map((c) => c.waitFor(isOver)));
+    // The latest state, not `view`: a newer one can arrive in the same network chunk, before auto was on.
+    const now = back.states().at(-1)!;
+    if (now.view.legal.length) back.act(now);
+    else if (now.match.ready) back.send({ type: 'ready' }); // came back between hands: the others are waiting on it
+    await back.waitFor((m) => m.type === 'state' && m.view.phase.kind === 'over' && back.msgs.indexOf(m) > back.msgs.indexOf(view));
   });
 
   it('when every human drops mid-hand, the bots finish it and the room closes', async () => {
@@ -243,7 +246,7 @@ describe('untrusted input', () => {
     const code = cs[0]!.msgs.find((m) => m.type === 'joined');
     late.send({ type: 'join', code: code?.type === 'joined' ? code.code : '', name: 'late' });
     const e = await late.waitFor(errorMsg);
-    expect(e.type === 'error' && e.reason).toBe('the hand has already started');
+    expect(e.type === 'error' && e.reason).toBe('the match has already started');
     late.send({ type: 'create', name: 'late' });
     const j = await late.waitFor((m) => m.type === 'joined' || (m !== e && errorMsg(m)));
     expect(j.type === 'error' ? j.reason : j.type).toBe('joined');

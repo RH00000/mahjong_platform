@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { LobbySeat } from '@mahjong/server/src/protocol';
 import { spotOf } from '../table/layout';
+import { RulesDrawer } from '../rules/RulesDrawer';
 import s from './Lobby.module.css';
 
 interface Props {
@@ -56,6 +57,7 @@ export const Lobby = ({ code, seats, you, error, fillBots }: Props) => {
         </div>
         <p className={s.label} role="status">{error ?? 'The hand starts when all 4 seats are full.'}</p>
       </section>
+      <RulesDrawer />
     </main>
   );
 };

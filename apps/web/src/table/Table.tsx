@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { MotionConfig } from 'motion/react';
 import type { PlayerView, Seat } from '@mahjong/engine';
-import type { ClientAction, LobbySeat } from '@mahjong/server/src/protocol';
+import type { ClientAction, LobbySeat, MatchView } from '@mahjong/server/src/protocol';
+import { RulesDrawer } from '../rules/RulesDrawer';
 import { Tile } from '../tiles/Tile';
 import { tileName } from '../tiles/faces';
 import { ClaimBar } from './ClaimBar';
 import { EndPanel } from './EndPanel';
+import { Leave } from './Leave';
+import { Standings } from './Standings';
 import { Flowers, Melds, nameOf, SeatPlate } from './parts';
 import { Hand } from './Hand';
 import { handLayout, pondTileW, spotOf, wallBacks } from './layout';
@@ -19,7 +23,12 @@ interface Props {
   timeLeftMs: number | null;
   error: string | null;
   act: (a: ClientAction) => void;
-  onNewGame: () => void;
+  /** Phase 10: the match around this hand. Null for a v1 single-hand replay (no scoring). */
+  match: MatchView | null;
+  /** Next hand, or rematch after the match. */
+  onReady: () => void;
+  /** Leave the room after the match. */
+  onLeave: () => void;
   /** Replay page: its controls take the claim bar's place and the end panel's footer. */
   controls?: ReactNode;
 }
@@ -39,7 +48,7 @@ const useScale = () => {
   return k;
 };
 
-export const Table = ({ view: v, seq, seats, timeLeftMs, error, act, onNewGame, controls }: Props) => {
+export const Table = ({ view: v, seq, seats, timeLeftMs, error, act, match, onReady, onLeave, controls }: Props) => {
   const k = useScale();
   const ph = v.phase;
   const acting: Seat | null = ph.kind === 'turn' ? ph.seat : ph.kind === 'claim' ? ph.from : null;
@@ -57,6 +66,9 @@ export const Table = ({ view: v, seq, seats, timeLeftMs, error, act, onNewGame, 
   const lastDrawn = useRef(drawn);
   const freshDraw = drawn !== null && drawn !== lastDrawn.current;
   useEffect(() => void (lastDrawn.current = drawn), [drawn]);
+  // After the last hand the score panel comes first, then the standings on "See standings".
+  const [standings, setStandings] = useState(false);
+  const stack = (seat: Seat) => match?.stacks[seat];
 
   return (
     <MotionConfig reducedMotion="user">
@@ -67,7 +79,7 @@ export const Table = ({ view: v, seq, seats, timeLeftMs, error, act, onNewGame, 
           const p = v.players[seat]!;
           return (
             <section key={seat} className={`${s.seat} ${s[spotOf(seat, v.seat)]}`} aria-label={nameOf(seats, seat)}>
-              <SeatPlate seat={seat} view={v} seats={seats} active={acting === seat} />
+              <SeatPlate seat={seat} view={v} seats={seats} active={acting === seat} stack={stack(seat)} />
               <div className={s.backs}>
                 <div className={s.backRow}>{Array.from({ length: p.handCount }, (_, i) => <Tile key={i} id={null} />)}</div>
                 <span className={s.count}>{p.handCount} tiles</span>
@@ -100,20 +112,32 @@ export const Table = ({ view: v, seq, seats, timeLeftMs, error, act, onNewGame, 
         </div>
 
         <div className={s.actionBar}>
-          {controls ?? (ph.kind !== 'over' && <ClaimBar key={seq} view={v} timeLeftMs={timeLeftMs} note={error} act={act} />)}
+          {/* Nothing here once the hand is over: the end panel has the replay controls, and a copy behind it would stick out. */}
+          {ph.kind !== 'over' && (controls ?? <ClaimBar key={seq} view={v} timeLeftMs={timeLeftMs} note={error} act={act} />)}
         </div>
 
         <div className={s.me}>
           <Flowers ids={v.players[v.seat]!.flowers} enter={enterFrom(v.seat)} />
-          <SeatPlate seat={v.seat} view={v} seats={seats} active={acting === v.seat} />
+          <SeatPlate seat={v.seat} view={v} seats={seats} active={acting === v.seat} stack={stack(v.seat)} />
         </div>
         <div className={s.myRow}>
           <Melds melds={v.players[v.seat]!.melds} moving />
           <Hand key={seq} view={v} freshDraw={freshDraw} onDiscard={(tile) => act({ type: 'discard', tile })} />
         </div>
-        {ph.kind === 'over' && <EndPanel view={v} seats={seats} onNewGame={onNewGame} controls={controls} />}
+        {/* On the page, not in the stage: its backdrop covers the whole window, which can be wider than the 16:9 stage. --k scales the panel like the stage. */}
+        {ph.kind === 'over' && createPortal(
+          <div className={s.overlay} style={{ '--k': k } as React.CSSProperties}>
+            {standings && match?.over && !controls
+              ? <Standings you={v.seat} seats={seats} match={match} onRematch={onReady} onLeave={onLeave} />
+              : <EndPanel view={v} seats={seats} match={match} timeLeftMs={timeLeftMs} onReady={onReady} onStandings={() => setStandings(true)} controls={controls} />}
+          </div>,
+          document.body,
+        )}
       </main>
       </StageScale.Provider>
+      {/* Outside the scaled stage: the drawer is pinned to the window, which can be wider than the 16:9 stage. */}
+      {/* Not on the replay page (controls): it has its own Exit. */}
+      <RulesDrawer before={controls ? undefined : <Leave onLeave={onLeave} />} />
     </div>
     </MotionConfig>
   );

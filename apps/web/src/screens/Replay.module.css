@@ -13,6 +13,8 @@
 .controls button:disabled { opacity: 0.35; cursor: default; }
 .ghost { box-shadow: inset 0 0 0 2px var(--cream); }
 .play { background: var(--primary) !important; box-shadow: 0 4px 0 #a8321b; min-width: 92px; }
+.hands { display: flex; align-items: center; gap: 6px; }
+.speed { min-width: 52px; font-variant-numeric: tabular-nums; }
 .count { min-width: 120px; text-align: center; color: var(--cream-muted); }
 .count b { font: 400 18px var(--font-display); color: var(--cream); font-variant-numeric: tabular-nums; }
 

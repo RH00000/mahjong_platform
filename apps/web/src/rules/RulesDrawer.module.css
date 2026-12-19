@@ -1,0 +1,29 @@
+/* DESIGN.md: flat panel. Covers the right of the window, no dim behind it. */
+.corner { position: fixed; top: 14px; right: 24px; z-index: 20; display: flex; gap: 8px; align-items: flex-start; }
+.toggle { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 8px 12px; border: 0; border-radius: 8px; background: rgb(0 0 0 / 0.25); color: var(--cream); font: var(--weight-ui-strong) 15px var(--font-ui); cursor: pointer; }
+.toggle:focus-visible, .close:focus-visible, .toc button:focus-visible { outline: 3px solid var(--cream); outline-offset: 2px; }
+.k { font-size: 12px; border-radius: 4px; padding: 1px 5px; background: rgb(0 0 0 / 0.25); }
+
+.drawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 19; /* width: set inline, dragged by .handle */ display: flex; flex-direction: column; background: #173d28; box-shadow: -12px 0 40px rgb(0 0 0 / 0.45); }
+/* A 10px grab strip on the left edge, with a short grip line in the middle. */
+.handle { position: absolute; left: -5px; top: 0; bottom: 0; width: 10px; cursor: ew-resize; touch-action: none; z-index: 1; }
+.handle::after { content: ''; position: absolute; left: 3px; top: 50%; width: 4px; height: 48px; margin-top: -24px; border-radius: 2px; background: rgb(251 243 224 / 0.35); }
+.handle:hover::after, .handle:focus-visible::after { background: var(--cream); }
+.handle:focus-visible { outline: none; }
+.head { display: flex; align-items: center; padding: 16px 20px 8px; }
+.head h2 { margin: 0; font: 400 26px/1 var(--font-display); }
+.close { margin-left: auto; width: 40px; height: 40px; border: 0; border-radius: 8px; background: #0f2d1d; color: var(--cream); font-size: 18px; cursor: pointer; }
+.toc { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 20px 12px; border-bottom: 1px solid rgb(251 243 224 / 0.15); }
+.toc button { border: 0; border-radius: 999px; padding: 6px 10px; background: #0f2d1d; color: var(--cream); font: var(--weight-ui) 14px var(--font-ui); cursor: pointer; }
+.toc button:hover { background: #24543a; }
+
+.body { flex: 1; overflow-y: auto; padding: 8px 22px 24px; font-size: 16px; line-height: 1.5; }
+.body h2 { margin: 22px 0 8px; font: 400 24px/1.15 var(--font-display); scroll-margin-top: 8px; }
+.body p, .body ul, .body ol { margin: 0 0 10px; }
+.body ul, .body ol { padding-left: 20px; }
+.body li { margin-bottom: 4px; }
+.body a { color: var(--cream); text-underline-offset: 3px; }
+.body table { width: 100%; border-collapse: collapse; margin: 0 0 12px; font-size: 15px; }
+.body th, .body td { text-align: left; padding: 5px 6px; border-bottom: 1px solid rgb(251 243 224 / 0.15); vertical-align: top; }
+.body th { color: var(--cream-muted); font-weight: var(--weight-ui); }
+.body :global(.hz) { font: 400 18px var(--font-hanzi); } /* DESIGN.md: hanzi never below 18px */

@@ -42,5 +42,5 @@ window.__legal = view.legal;
 const seats = ['You', 'Bot', 'Bot', 'Bot'].map((name, i) => ({ name, connected: i === 0, bot: i > 0 }));
 
 export const Fixture = () => (
-  <Table view={view} seq={1} seats={seats} timeLeftMs={null} error={null} act={(a) => window.__sent.push(a)} onNewGame={() => {}} />
+  <Table view={view} seq={1} seats={seats} timeLeftMs={null} error={null} act={(a) => window.__sent.push(a)} match={null} onReady={() => {}} onLeave={() => {}} />
 );

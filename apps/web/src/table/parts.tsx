@@ -7,7 +7,8 @@ import s from './Table.module.css';
 
 export const nameOf = (seats: LobbySeat[], seat: Seat) => (seats[seat]?.bot ? 'Bot' : (seats[seat]?.name ?? `Seat ${seat + 1}`));
 
-export const SeatPlate = ({ seat, view, seats, active }: { seat: Seat; view: PlayerView; seats: LobbySeat[]; active: boolean }) => {
+/** `stack`: the seat's 水 in the match, when there is one. */
+export const SeatPlate = ({ seat, view, seats, active, stack }: { seat: Seat; view: PlayerView; seats: LobbySeat[]; active: boolean; stack?: number }) => {
   const p = seats[seat];
   return (
     <div className={`${s.plate} ${active ? s.active : ''}`}>
@@ -16,6 +17,7 @@ export const SeatPlate = ({ seat, view, seats, active }: { seat: Seat; view: Pla
       {seat === view.seat && <span className={s.tag}>you</span>}
       {seat === view.banker && <span className={s.tag}>Banker</span>}
       {p && !p.bot && !p.connected && <span className={s.tag}>away</span>}
+      {stack !== undefined && <span className={s.stack} title="水 left in the match">{stack}<span className={s.shui}>水</span></span>}
     </div>
   );
 };

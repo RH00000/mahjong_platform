@@ -5,10 +5,14 @@ import type { ClientMsg, ServerMsg } from '../src/protocol.js';
 
 export type StateMsg = Extract<ServerMsg, { type: 'state' }>;
 
-/** A test player. With `auto` on, it answers every decision with the bot's move, at once. */
+/** A test player. With `auto` on, it answers every decision with the bot's move, at once, and is ready for every next hand (not a rematch). */
 export class Client {
   msgs: ServerMsg[] = [];
   auto = false;
+  /** With `auto`: also say ready after each hand. */
+  autoReady = true;
+  /** The last hand it said ready after, so it says it once. */
+  private readied = -1;
   private waiters: { pred: (m: ServerMsg) => boolean; done: (m: ServerMsg) => void }[] = [];
   readonly ws: WebSocket;
   readonly closed: Promise<number>;
@@ -21,7 +25,12 @@ export class Client {
       const m = JSON.parse(data.toString()) as ServerMsg;
       this.msgs.push(m);
       this.waiters = this.waiters.filter((w) => !(w.pred(m) && (w.done(m), true)));
-      if (this.auto && m.type === 'state' && m.view.legal.length) this.act(m);
+      if (!this.auto || m.type !== 'state') return;
+      if (m.view.legal.length) this.act(m);
+      else if (this.autoReady && m.match.ready && !m.match.over && this.readied !== m.match.hand) {
+        this.readied = m.match.hand;
+        this.send({ type: 'ready' });
+      }
     });
   }
 
@@ -54,5 +63,8 @@ export class Client {
 }
 
 
+/** A hand is over. */
 export const isOver = (m: ServerMsg) => m.type === 'state' && m.view.phase.kind === 'over';
+/** The match is over. */
+export const isMatchOver = (m: ServerMsg) => m.type === 'state' && m.match.over;
 export const errorMsg = (m: ServerMsg) => m.type === 'error';

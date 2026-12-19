@@ -23,7 +23,7 @@ const LABEL: Record<GroupKind, { en: string; hz?: string; key: string; keyName: 
 /** The message took a moment to arrive, so count down a little early: never show time you don't have. */
 const MARGIN_MS = 250;
 
-const Countdown = ({ ms }: { ms: number }) => {
+export const Countdown = ({ ms }: { ms: number }) => {
   const [left, setLeft] = useState(ms - MARGIN_MS);
   useEffect(() => {
     const t0 = performance.now();
