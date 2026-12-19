@@ -13,6 +13,8 @@ import {
 import { pick } from './driver.js';
 
 const MATCHES = 2000;
+// A long synchronous loop starves vitest's worker heartbeat ("Timeout calling onTaskUpdate", seen on CI's 2-core runner); yield now and then.
+const breathe = () => new Promise<void>((r) => setTimeout(r));
 const MAX_HANDS = 200;
 /** rules.md's multiplier table. 三金倒 is ×4 at the deal, ×3 on the last turn. */
 const MULTIPLIERS: Record<WinKind, number[]> = {
@@ -82,10 +84,11 @@ const check = (seed: string, before: Match, out: HandOutcome): void => {
 };
 
 describe('match: seeded bot matches', () => {
-  it(`${MATCHES} matches keep every scoring invariant and all end`, () => {
+  it(`${MATCHES} matches keep every scoring invariant and all end`, async () => {
     const kinds = new Map<string, number>();
     let hands = 0;
     for (let i = 0; i < MATCHES; i++) {
+      if (i % 50 === 0) await breathe();
       const { outcomes } = playMatch(`match-${i}`);
       hands += outcomes.length;
       for (const o of outcomes) {
