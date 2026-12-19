@@ -8,19 +8,34 @@ import { expectPanel, readPanel, streaks, type Shown } from './panel';
 /** In a live game the moment can pass (the hand ends, another player acts), so a click gives up after 1 s instead of waiting for the whole test timeout. */
 const tryClick = (l: Locator) => l.click({ timeout: 1000 }).then(() => true, () => false);
 
+/**
+ * How many of my own discards the server has sent back, counted from the page's socket.
+ * Not from my pond: the next seat can claim the tile out of it before a check looks (phase 12, a CI failure).
+ * Call it before the page opens its socket.
+ */
+const mine = new WeakMap<Page, { n: number }>();
+const watchDiscards = (page: Page) => {
+  const c = { n: 0 };
+  mine.set(page, c);
+  page.on('websocket', (ws) => ws.on('framereceived', ({ payload }) => {
+    const m = JSON.parse(String(payload)) as { type: string; event?: { type: string; seat?: number } | null; view?: { seat: number } };
+    if (m.type === 'state' && m.event?.type === 'discard' && m.event.seat === m.view?.seat) c.n++;
+  }));
+};
+
 /** One step of play: take any call offered, else pick a Chow version, else discard the selected tile. Returns true on a discard. */
-const step = async (page: Page, name = NAME) => {
+const step = async (page: Page) => {
   const call = page.locator('[class*="_btn_"]:not(:disabled)').filter({ hasNotText: 'Pass' }).first();
   if (await call.isVisible().catch(() => false)) return void (await tryClick(call));
   const option = page.getByRole('group', { name: /^Choose/ }).getByRole('button').first();
   if (await option.isVisible().catch(() => false)) return void (await tryClick(option));
   const tile = page.getByLabel('Your hand').locator('button[aria-pressed="true"]:not(:disabled)');
   if (!(await tile.isVisible().catch(() => false))) return false;
-  // The tile must land in my pond within 2 s. The server's bot would play my turn after 15 s, so without this a client whose clicks do nothing still finishes the game.
-  const pond = page.getByLabel(`Discards of ${name}`).locator('[aria-label]');
-  const before = await pond.count();
+  // The server must send my discard back within 2 s. Its bot would play my turn after 15 s, so without this a client whose clicks do nothing still finishes the game.
+  const c = mine.get(page)!;
+  const before = c.n;
   if (!(await tryClick(tile))) return false;
-  await expect(pond, 'my discard reached the server and came back').toHaveCount(before + 1, { timeout: 2000 });
+  await expect.poll(() => c.n, { message: 'my discard reached the server and came back', timeout: 2000 }).toBe(before + 1);
   return true;
 };
 
@@ -28,6 +43,7 @@ const step = async (page: Page, name = NAME) => {
 const NAME = 'Maximilian Wellingto';
 
 test('a whole match against 3 bots: each hand scored, the standings match the engine, then a rematch', async ({ page }, info) => {
+  watchDiscards(page);
   await page.goto('/');
   await page.getByLabel('Your name').fill(NAME);
   await page.getByRole('button', { name: 'Create room' }).click();
@@ -186,6 +202,7 @@ test('4 friends: one creates a room, 3 join by its code, and all see the same ta
   const names = ['Host', 'Friend A', 'Friend B', 'Friend C'];
   // One browser context per player: each has its own sessionStorage, like 4 separate browsers.
   const pages = await Promise.all(names.map(async () => (await browser.newContext()).newPage()));
+  pages.forEach(watchDiscards);
   const [host, ...friends] = pages;
 
   await host!.goto('/');
@@ -213,7 +230,7 @@ test('4 friends: one creates a room, 3 join by its code, and all see the same ta
     Promise.all(names.map((n) => p.getByLabel(`Discards of ${n}`).locator('[aria-label]').evaluateAll((ts) => ts.map((t) => t.getAttribute('aria-label')))));
   const total = async () => (await ponds(host!)).flat().length;
   while ((await total()) < 4 && !(await host!.getByRole('dialog', { name: 'End of hand' }).isVisible())) {
-    await Promise.all(pages.map((p, i) => step(p, names[i])));
+    await Promise.all(pages.map((p) => step(p)));
     await host!.waitForTimeout(150); // a test-side polling pause
   }
   const want = await ponds(host!);
