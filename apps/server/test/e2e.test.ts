@@ -23,6 +23,11 @@ const ERROR = 50;
 const spin = async () => {
   for (let i = 0; i < 200; i++) await new Promise((r) => setImmediate(r));
 };
+/** Turns the event loop until `ok()`, for server work behind a timer (timers fire between turns). Gives up after 2 s. */
+const until = async (ok: () => boolean) => {
+  const end = performance.now() + 2000;
+  while (!ok() && performance.now() < end) await new Promise((r) => setImmediate(r));
+};
 
 let server: RunningServer | null = null;
 let clients: Client[] = [];
@@ -423,7 +428,8 @@ describe('per-IP and room limits', () => {
     a3.send({ type: 'join', code: j.type === 'joined' ? j.code : '', name: 'y' });
     expect(reason(await a3.waitFor((m) => m.type === 'joined'))).toBe('joined');
     expect(reason(await create(await from(port, '2.2.2.2')))).toBe('joined'); // other IPs aren't counted
-    await gone(a2); // its room is now empty, so it closes
+    await gone(a2); // its room is now empty, so it closes after the lobby hold (a timer: a fixed spin lost that race on CI)
+    await until(() => server!.rooms.openBy('1.1.1.1') === 1);
     const a4 = await from(port, '1.1.1.1');
     expect(reason(await create(a4))).toBe('joined');
   });
