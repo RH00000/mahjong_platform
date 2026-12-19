@@ -2,7 +2,7 @@
 
 This is the spec the engine follows. When a rule here disagrees with a blog, this file wins: it's how my family's table plays, with gaps filled from Xiamen/Minnan sources (listed at the bottom).
 
-Scoring (水, money, penalties) is out of scope for v1. Flowers still get tracked so scoring can be added later.
+v1 played one hand with no scoring. v2 plays a match of several hands, scored as in "Scoring" below.
 
 ## Tiles
 
@@ -126,14 +126,129 @@ The check happens only before a draw from the head. Flower and gang replacements
 
 - Banker wins, or the hand is a draw: banker stays.
 - Anyone else wins: the next player in turn order becomes banker.
-- Track a `bankerStreak` counter: how many hands in a row the current banker has held it, starting at 1 on their first hand. It's not used in v1 since scoring is out, but keep it for 连庄 later.
+- Track a `bankerStreak` counter: how many hands in a row the current banker has held it, starting at 1 on their first hand. It sets the banker's base (see Scoring).
 
-## Not in v1
+## Scoring
 
-- Matches of several hands: each game is a single hand, so the banker rotation above never comes into play yet
-- 双游 / 三游 (discarding the gold again while in 游金 for a bigger payout)
-- All scoring: 水 counts, multipliers, banker base doubling, the penalty for discarding gold
-- False wins (诈胡): the online game only shows a 胡 button when the win is valid, so this can't happen
+Based on the 联众 Xiamen table, with its gaps filled by our table's answers.
+
+### A match (一考)
+
+- Everyone starts with **100 水**. At a real table this is one 考 of poker cards: the 1, 2, 3, 4 (face value), the 5 (counts as 50) and four 10s.
+- Hands are played one after another, with banker rotation as above. The first hand's banker is random.
+- The match ends after the hand in which any player reaches 0. Final standings rank players by what they have left.
+- The four stacks always add up to 400.
+
+### What a win pays
+
+Only the winner collects. **Each of the other three players** pays the winner:
+
+> **(底 + 水) × multiplier**
+
+This holds for every win, a discard win included: the discarder pays the same as the other two.
+
+- **底 (base)** follows the winner:
+  - a non-banker wins: 底 = 8;
+  - the banker wins: 底 = 16 × 2^(bankerStreak − 1), so 16, 32, 64, 128… No cap. It's back to 16 for the next banker.
+- **水** is counted from the winner's hand only (see below).
+- **Multiplier**: one per win, set by how it was won. They never stack.
+
+| Win | Multiplier |
+|---|---|
+| 平胡 (on a discard) | ×1 |
+| 自摸 (own draw, gang/flower replacement included) | ×2 |
+| 抢杠 | ×2 |
+| 游金 | ×4 |
+| 抢金 | ×4 |
+| 天胡 | ×4 |
+| 三金倒 right after the deal | ×4 |
+| 三金倒 on the last turn before a draw | ×3 |
+
+- **Can't pay in full:** a player who owes more than they have pays what they have and ends at 0. The winner gets less. Nobody goes below 0.
+- **Draw game:** nobody pays anything. The banker stays, so `bankerStreak` goes up by 1 and their base doubles.
+- **Discarding a gold** has no penalty beyond the play rule above (self-draw only until your next turn). The discarded gold just doesn't count as 水.
+- No flat 游金 bonus (游金奖): 游金 is worth its ×4 and nothing more.
+
+### 水 (counted in the winner's hand)
+
+| Item | 水 |
+|---|---|
+| each flower | 1 |
+| a full 春夏秋冬 or 梅兰竹菊 (replaces those 4 singles) | 8 |
+| all eight flowers (both sets) | 16 |
+| each gold in hand when you win (used anywhere, or not) | 1 |
+
+Sets. "Suit" is 万/条/筒; "honor" is a wind or dragon:
+
+| Set | Suit | Honor |
+|---|---|---|
+| 碰 (exposed pung, from a discard) | 0 | 1 |
+| 暗刻 (concealed pung, all 3 drawn yourself) | 1 | 2 |
+| 明杠 or 加杠 | 2 | 3 |
+| 暗杠 | 3 | 4 |
+
+- Flower sets: a set counts 8 instead of its 4 singles. With both sets complete, that's 8 + 8 = 16, not a separate bonus on top.
+- A pung finished by the winning discard is a 碰, not a 暗刻. A pung finished by your own winning draw is a 暗刻.
+- Only a 暗刻 of three real tiles counts. A pung that uses a gold scores nothing as a pung, though the gold still scores its own 1.
+- If a hand splits into sets more than one way, it scores the split worth the most 水.
+- 抢金: the indicator counts as a gold in the winner's hand, so it adds 1.
+- 三金倒: the rest of the hand doesn't have to be complete, so only flowers, golds and the sets already laid out (碰, 明杠, 加杠, 暗杠) count. Concealed tiles score nothing.
+
+### Worked examples
+
+Notation: m = 万, p = 筒, s = 条, G = a gold. Players A (banker), B, C, D in turn order, 100 水 each at the start unless stated.
+
+**1. 平胡.** B wins on C's discard 9s. Hand: 123m 456m 789m 234p 567s 99s. Flowers: 春.
+水 = 1 (春). Each pays (8 + 1) × 1 = **9**. B +27; A, C, D −9 each.
+
+**2. 自摸 with sets, a flower and a gold.** B self-draws. Hand: 碰 中中中, 暗杠 东东东东, 555m, 12p+G, 789s, 11p. Flowers: 梅, 兰.
+水 = 1 (中 碰, honor) + 4 (东 暗杠, honor) + 1 (555m 暗刻, suit) + 2 (flowers) + 1 (gold) = 9. Each pays (8 + 9) × 2 = **34**. B +102.
+
+**3. A pung finished by a discard is a 碰.** B holds 55m and wins on D's discard 5m. Rest: 123p 456p 789p 234s 99s. No flowers, no gold in hand.
+555m is a 碰 of a suit tile: 0. 水 = 0. Each pays (8 + 0) × 1 = **8**.
+Had B drawn the 5m instead, 555m would be a 暗刻 (1): each would pay (8 + 1) × 2 = 18.
+
+**4. A gold in a pung.** B self-draws. Hand: 55m+G (G as 5m), 123p 456p 789p, 234s, 99s. B discarded another gold earlier in the hand.
+The 5m pung uses a gold, so it scores 0. The gold in hand scores 1, the discarded one 0. 水 = 1. Each pays (8 + 1) × 2 = **18**.
+
+**5. Flower sets.** B wins on a discard with 春夏秋冬 + 梅 and nothing else that scores.
+水 = 8 (full 春夏秋冬) + 1 (梅) = 9. Each pays (8 + 9) × 1 = **17**.
+With all eight flowers, 水 would be 16: each would pay 24.
+
+**6. Best split.** B self-draws. Hand: 111m 222m 333m 456p 789s 东东.
+111222333m could be three runs (0) or three 暗刻 (1 each). It scores the better split: 水 = 3. Each pays (8 + 3) × 2 = **22**.
+
+**7. Banker on a streak.** A is banker with `bankerStreak` = 2, so 底 = 32. A wins on B's discard with two flowers.
+水 = 2. Each pays (32 + 2) × 1 = **34**. A +102. A stays banker with streak 3, base 64.
+
+**8. 游金.** B is in 游金 (5 sets + one gold waiting for its pair) and draws. One flower.
+水 = 1 (flower) + 1 (the gold) = 2. Each pays (8 + 2) × 4 = **40**. B +120.
+
+**9. 抢金.** Right after the gold is opened, C's 16 tiles + the indicator make a complete hand. C also holds one gold. No flowers.
+水 = 1 (indicator, as a gold) + 1 (held gold) = 2. Each pays (8 + 2) × 4 = **40**. C +120.
+
+**10. 天胡.** Banker A, first hand (streak 1, 底 = 16), has a complete hand after the gold is opened, with one gold and one flower.
+水 = 2. Each pays (16 + 2) × 4 = **72**. A +216.
+
+**11. 三金倒.** B holds all three golds right after the deal and one flower.
+水 = 3 (golds) + 1 = 4. Each pays (8 + 4) × 4 = **48**.
+The same three golds on B's last turn before a draw, with a 碰 发发发 laid out: 水 = 3 + 1 + 1 (发 碰) = 5. Each pays (8 + 5) × 3 = **39**.
+
+**12. 抢杠.** D adds a 4th 6s to a 碰 (加杠). B robs it to complete 456s. One flower.
+水 = 1. Each pays (8 + 1) × 2 = **18**.
+
+**13. Draw.** The wall is down to 16 and nobody won. Nobody pays. Banker A stays: streak 1 → 2, base 16 → 32.
+
+**14. Can't pay, match ends.** Stacks: A 100, B 70, C 25, D 205. Banker A (streak 1) self-draws with 水 4. Each owes (16 + 4) × 2 = 40.
+B pays 40, D pays 40, C has only 25 and pays 25. A gets +105.
+Final: A 205, D 165, B 30, C 0. C hit 0, so the match ends: A, D, B, C. (Total 400.)
+
+## Not in v1 / v2
+
+- 双游 / 三游 (discarding the gold again while in 游金 for a bigger payout). 联众 scores them ×8 / ×12. Left out of v2.
+- 天听 (ready at the deal, ×4 in 联众). Left out: the source doesn't say how it plays.
+- 跟打 (having to follow-discard a lone honor tile someone already discarded). A play rule from 联众, not scoring. Left out.
+- False wins (诈胡): the online game only shows a 胡 button when the win is valid, so this can't happen.
 
 ## Sources
 
@@ -143,3 +258,6 @@ The check happens only before a draw from the head. Flower and gang replacements
 - 18183, 厦门麻将游金实战教学: https://www.18183.com/xxpd/yxzx/8782964.html
 - fj173, 福州麻将 (flower-as-indicator rule, 抢金 order): http://www.fj173.net/gamedetail.do?gameId=900
 - 莆田麻将, 百度百科 (抢金 among several non-bankers): https://baike.baidu.com/item/%E8%8E%86%E7%94%B0%E9%BA%BB%E5%B0%86/56035190
+- 联众, 厦门麻将规则 (the scoring table: 底, 水, multipliers, draws): https://www.ourgame.com/game/game-intro-new/df/fj/h2g/xmmj_003.html
+- 18183, 厦门麻将入门全解析 (连庄 doubling, 抢金 ×4): https://www.18183.com/xxpd/yxzx/8782957.html
+- 百度知道, 厦门麻将50一考什么意思 (100 水 in poker cards): https://zhidao.baidu.com/question/290897441.html
