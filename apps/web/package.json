@@ -8,7 +8,8 @@
     "build": "vite build",
     "test": "vitest run --passWithNoTests",
     "typecheck": "tsc -p tsconfig.json",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "icons": "node scripts/icons.mjs"
   },
   "dependencies": {
     "@fontsource/alfa-slab-one": "^5.3.1",
