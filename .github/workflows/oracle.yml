@@ -1,0 +1,17 @@
+# Phase 12: the slow oracle tests, only by hand (Actions tab → Oracle → Run workflow).
+name: Oracle
+on: workflow_dispatch
+
+jobs:
+  oracle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: pnpm }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm oracle # makes the hands with the Python library, then runs test:oracle
+      - run: pnpm --filter @mahjong/engine test:gold

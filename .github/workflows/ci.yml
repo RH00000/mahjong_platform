@@ -1,0 +1,43 @@
+# Phase 12: every push and pull request runs the typecheck, the tests and the browser tests.
+name: CI
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    # Same databases as docker-compose.yml, on the same ports the tests already use.
+    services: &services
+      postgres:
+        image: postgres:17
+        env: { POSTGRES_USER: mahjong, POSTGRES_PASSWORD: mahjong, POSTGRES_DB: mahjong_test }
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 20
+      redis:
+        image: redis:8
+        ports: ['6379:6379']
+        options: --health-cmd "redis-cli ping" --health-interval 2s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4 # version from package.json's packageManager
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+
+  e2e:
+    runs-on: ubuntu-latest
+    services: *services
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @mahjong/web exec playwright install --with-deps chromium
+      - run: pnpm test:e2e
+      - uses: actions/upload-artifact@v4 # screenshots and traces of a failed run
+        if: failure()
+        with: { name: playwright-results, path: apps/web/test-results/, retention-days: 7 }
