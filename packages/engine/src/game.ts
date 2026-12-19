@@ -39,7 +39,8 @@ export interface Player {
 export type WinKind = 'pingHu' | 'ziMo' | 'qiangGang' | 'youJin' | 'tianHu' | 'sanJinDao' | 'qiangJin';
 
 export type Result =
-  | { winner: Seat; kind: WinKind; tile?: TileId; from?: Seat }
+  /** `opening`: 三金倒 declared right after the deal (×4), not on the last turn (×3). */
+  | { winner: Seat; kind: WinKind; tile?: TileId; from?: Seat; opening?: true }
   | { winner: null }; // draw game
 
 export interface ClaimPhase {
@@ -240,7 +241,12 @@ const resolve = (st: GameState): void => {
       return;
     }
     const kind = openingWin(st, ph.best.seat)!;
-    return end(st, { winner: ph.best.seat, kind, ...(kind === 'qiangJin' ? { tile: st.goldIndicator } : {}) });
+    return end(st, {
+      winner: ph.best.seat,
+      kind,
+      ...(kind === 'qiangJin' ? { tile: st.goldIndicator } : {}),
+      ...(kind === 'sanJinDao' ? { opening: true as const } : {}),
+    });
   }
   if (ph.kind !== 'claim') throw new Error(`resolve: no window open (${ph.kind})`);
   const { tile, from, best: a } = ph;

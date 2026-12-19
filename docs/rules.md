@@ -201,7 +201,7 @@ Notation: m = 万, p = 筒, s = 条, G = a gold. Players A (banker), B, C, D in 
 **1. 平胡.** B wins on C's discard 9s. Hand: 123m 456m 789m 234p 567s 99s. Flowers: 春.
 水 = 1 (春). Each pays (8 + 1) × 1 = **9**. B +27; A, C, D −9 each.
 
-**2. 自摸 with sets, a flower and a gold.** B self-draws. Hand: 碰 中中中, 暗杠 东东东东, 555m, 12p+G, 789s, 11p. Flowers: 梅, 兰.
+**2. 自摸 with sets, a flower and a gold.** B self-draws. Hand: 碰 中中中, 暗杠 东东东东, 555m, 12p+G, 789s, 99p. Flowers: 梅, 兰. (With an 11p pair instead, the best split would be 111p + 2p/G, worth 1 more.)
 水 = 1 (中 碰, honor) + 4 (东 暗杠, honor) + 1 (555m 暗刻, suit) + 2 (flowers) + 1 (gold) = 9. Each pays (8 + 9) × 2 = **34**. B +102.
 
 **3. A pung finished by a discard is a 碰.** B holds 55m and wins on D's discard 5m. Rest: 123p 456p 789p 234s 99s. No flowers, no gold in hand.

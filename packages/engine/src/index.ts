@@ -10,3 +10,5 @@ export * from './game.js';
 export * from './legal.js';
 export * from './view.js';
 export * from './bot.js';
+export * from './score.js';
+export * from './match.js';
