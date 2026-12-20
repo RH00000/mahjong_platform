@@ -6,3 +6,4 @@
 tools/oracle/.venv
 .env
 .env.*
+backup passphrase.txt

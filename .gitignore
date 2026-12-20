@@ -15,3 +15,6 @@ loadtest/results/**/*.cpuprofile
 # Phase 11: local secrets (SENTRY_DSN, database URLs) never go in the repo
 .env
 .env.*
+
+# Phase 12: the backup passphrase, kept locally (the real copy is the BACKUP_PASSPHRASE repo secret)
+backup passphrase.txt
