@@ -1,0 +1,53 @@
+# Phase 12: production on the VM. CI copies this to ~/mahjong/compose.yml (with the Caddyfile) and runs `docker compose up -d`.
+# ~/mahjong/.env holds POSTGRES_PASSWORD (made once by setup.sh, never in the repo) and IMAGE_TAG (set by each deploy).
+# Roll back: set IMAGE_TAG in .env to an older commit's sha, then `docker compose up -d`.
+x-logs: &logs
+  logging: { options: { max-size: 10m, max-file: '3' } } # a full disk would stop Postgres
+
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ['80:80', '443:443']
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data # the TLS certificate: keeping it means no new one (and no Let's Encrypt limit) on every restart
+      - caddyconfig:/config
+    depends_on: [server]
+    <<: *logs
+
+  server:
+    image: ghcr.io/rh00000/mahjong-server:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://mahjong:${POSTGRES_PASSWORD}@postgres:5432/mahjong
+      REDIS_URL: redis://redis:6379
+      ALLOWED_ORIGINS: https://rh00000.github.io
+      TRUST_PROXY: '1' # Caddy is the one proxy in front
+      SENTRY_DSN: ${SENTRY_DSN:-}
+    stop_grace_period: 10s # SIGTERM, then 10 s to shut down cleanly before a kill
+    depends_on: [postgres, redis]
+    <<: *logs
+
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: mahjong
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env (setup.sh does)}
+      POSTGRES_DB: mahjong
+    volumes: [pgdata:/var/lib/postgresql/data]
+    <<: *logs
+
+  redis:
+    image: redis:8
+    restart: unless-stopped
+    command: ['redis-server', '--appendonly', 'yes'] # every change on disk, so live matches survive Redis restarting too
+    volumes: [redisdata:/data]
+    <<: *logs
+
+volumes:
+  caddydata:
+  caddyconfig:
+  pgdata:
+  redisdata:

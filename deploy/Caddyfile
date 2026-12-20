@@ -1,0 +1,4 @@
+# Phase 12: TLS in front of the game server. Caddy gets and renews the Let's Encrypt certificate by itself; WebSockets pass through.
+xmahjong.duckdns.org {
+	reverse_proxy server:3000
+}

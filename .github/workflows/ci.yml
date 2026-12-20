@@ -63,3 +63,41 @@ jobs:
         with: { path: apps/web/dist }
       - uses: actions/deploy-pages@v4
         id: deploy
+
+  # The game server: an Arm image (the VM is Arm) to GHCR, then the VM pulls it and restarts.
+  # Until the DEPLOY_* secrets exist (no VM yet), the image is still built and pushed, and the deploy step skips itself.
+  server:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, e2e]
+    runs-on: ubuntu-24.04-arm
+    permissions: { contents: read, packages: write }
+    concurrency: { group: server, cancel-in-progress: false }
+    env:
+      IMAGE: ghcr.io/rh00000/mahjong-server
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with: { registry: ghcr.io, username: '${{ github.actor }}', password: '${{ secrets.GITHUB_TOKEN }}' }
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/server/Dockerfile
+          push: true
+          tags: '${{ env.IMAGE }}:${{ github.sha }},${{ env.IMAGE }}:latest'
+      - name: Deploy to the VM
+        if: env.DEPLOY_HOST != ''
+        env:
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }} # the VM's own key, so CI can't be fooled by another machine
+        run: |
+          mkdir -p ~/.ssh
+          echo "$DEPLOY_KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          echo "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          to="$DEPLOY_USER@$DEPLOY_HOST"
+          scp -i ~/.ssh/deploy deploy/compose.prod.yml "$to:mahjong/compose.yml"
+          scp -i ~/.ssh/deploy deploy/Caddyfile "$to:mahjong/Caddyfile"
+          # The tag goes in .env, so a later plain `docker compose up -d` on the VM keeps this version.
+          ssh -i ~/.ssh/deploy "$to" "cd mahjong && sed -i '/^IMAGE_TAG=/d' .env && echo IMAGE_TAG=$GITHUB_SHA >> .env \
+            && docker compose pull && docker compose up -d && docker image prune -af --filter until=168h"
