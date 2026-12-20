@@ -80,6 +80,8 @@ jobs:
       - uses: docker/login-action@v3
         with: { registry: ghcr.io, username: '${{ github.actor }}', password: '${{ secrets.GITHUB_TOKEN }}' }
       - uses: docker/build-push-action@v6
+        # No build-record artifact: we never use it, and an extra artifact in the run once made the pages deploy miss its own.
+        env: { DOCKER_BUILD_RECORD_UPLOAD: 'false' }
         with:
           context: .
           file: apps/server/Dockerfile
