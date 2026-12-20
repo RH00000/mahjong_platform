@@ -1,0 +1,35 @@
+# Phase 12: a nightly Postgres backup, kept off the VM (and off Oracle) as an encrypted artifact for 90 days.
+# Encrypted because anyone signed in to GitHub can download a public repo's artifacts, and the dump has player names.
+# Restore (on any machine with Docker and gpg), from the run's artifact zip:
+#   gpg --batch --pinentry-mode loopback --passphrase "<BACKUP_PASSPHRASE>" -d mahjong.dump.gpg > mahjong.dump
+#   docker compose exec -T postgres pg_restore -U mahjong -d mahjong --clean --if-exists < mahjong.dump
+name: Backup
+on:
+  schedule: [{ cron: '17 9 * * *' }] # 09:17 UTC, early morning in the US
+  workflow_dispatch: # Actions tab → Backup → Run workflow
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    env:
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+    steps:
+      - name: Dump, encrypt
+        if: env.DEPLOY_HOST != '' # no VM yet: nothing to back up
+        env:
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          [ -n "$BACKUP_PASSPHRASE" ] || { echo "BACKUP_PASSPHRASE is not set"; exit 1; }
+          mkdir -p ~/.ssh
+          echo "$DEPLOY_KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          echo "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          # The dump streams straight into gpg: no unencrypted copy is ever written, here or on the VM.
+          ssh -i ~/.ssh/deploy "$DEPLOY_USER@$DEPLOY_HOST" "cd mahjong && docker compose exec -T postgres pg_dump -U mahjong -Fc mahjong" \
+            | gpg --batch --pinentry-mode loopback --passphrase-fd 3 --symmetric --cipher-algo AES256 -o mahjong.dump.gpg 3<<< "$BACKUP_PASSPHRASE"
+          ls -l mahjong.dump.gpg
+      - uses: actions/upload-artifact@v4
+        if: env.DEPLOY_HOST != ''
+        with: { name: 'postgres-${{ github.run_id }}', path: mahjong.dump.gpg, retention-days: 90, if-no-files-found: error }
