@@ -1,4 +1,5 @@
 # Phase 12: retries creating the Oracle Always Free Arm VM until Oracle has capacity.
+# GitHub starts scheduled runs hours late, so one run keeps trying every 5 minutes for ~5.5 hours and the next queues behind it.
 # On success it opens an issue (you get an email) and disables itself. Delete this file once the VM exists.
 name: vm-retry
 
@@ -16,7 +17,7 @@ permissions:
 jobs:
   launch:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 355   # GitHub kills a job at 360
     env:
       OCI_CLI_SUPPRESS_FILE_PERMISSIONS_WARNING: 'True'
       COMPARTMENT: ${{ secrets.OCI_TENANCY }}
@@ -65,23 +66,27 @@ jobs:
                     --operating-system-version "24.04" --shape VM.Standard.A1.Flex \
                     --sort-by TIMECREATED --sort-order DESC --limit 1 --query 'data[0].id' --raw-output)
 
-          for ad in $(oci iam availability-domain list -c "$COMPARTMENT" --query 'data[].name' | jq -r '.[]'); do
-            if out=$(oci compute instance launch -c "$COMPARTMENT" --availability-domain "$ad" \
-                       --display-name mahjong --shape VM.Standard.A1.Flex \
-                       --shape-config '{"ocpus": 2, "memoryInGBs": 12}' \
-                       --image-id "$image" --subnet-id "$SUBNET" --assign-public-ip true \
-                       --ssh-authorized-keys-file ~/vm.pub \
-                       --wait-for-state RUNNING --max-wait-seconds 300 2> err.txt); then
-              id=$(jq -r .data.id <<< "$out")
-              ip=$(oci compute instance list-vnics --instance-id "$id" --query 'data[0]."public-ip"' --raw-output)
-              gh issue create --title "Oracle VM created: $ip" \
-                --body "@${{ github.repository_owner }} The VM is running in $ad at **$ip**. Next: point DuckDNS at it and run deploy/setup.sh. This workflow is now disabled; delete vm-retry.yml."
-              gh workflow disable vm-retry.yml
-              exit 0
-            fi
-            if grep -qiE 'out of host capacity|TooManyRequests' err.txt; then
-              echo "$ad: no capacity"; continue
-            fi
-            cat err.txt; exit 1   # a real error (bad key, subnet, limits): fail so GitHub emails you
+          while [ $SECONDS -lt 20000 ]; do
+            sleep 300 &   # passes start at least 5 minutes apart
+            for ad in $(oci iam availability-domain list -c "$COMPARTMENT" --query 'data[].name' | jq -r '.[]'); do
+              if out=$(oci compute instance launch -c "$COMPARTMENT" --availability-domain "$ad" \
+                         --display-name mahjong --shape VM.Standard.A1.Flex \
+                         --shape-config '{"ocpus": 2, "memoryInGBs": 12}' \
+                         --image-id "$image" --subnet-id "$SUBNET" --assign-public-ip true \
+                         --ssh-authorized-keys-file ~/vm.pub \
+                         --wait-for-state RUNNING --max-wait-seconds 300 2> err.txt); then
+                id=$(jq -r .data.id <<< "$out")
+                ip=$(oci compute instance list-vnics --instance-id "$id" --query 'data[0]."public-ip"' --raw-output)
+                gh issue create --title "Oracle VM created: $ip" \
+                  --body "@${{ github.repository_owner }} The VM is running in $ad at **$ip**. Next: point DuckDNS at it and run deploy/setup.sh. This workflow is now disabled; delete vm-retry.yml."
+                gh workflow disable vm-retry.yml
+                exit 0
+              fi
+              if grep -qiE 'out of host capacity|TooManyRequests' err.txt; then
+                echo "$(date -u +%H:%M) $ad: $(grep -oiEm1 'out of host capacity|TooManyRequests' err.txt)"; continue
+              fi
+              cat err.txt; exit 1   # a real error (bad key, subnet, limits): fail so GitHub emails you
+            done
+            wait
           done
-          echo "No capacity anywhere yet; next try in about 5 minutes."
+          echo "No capacity during this run; the next one takes over."
