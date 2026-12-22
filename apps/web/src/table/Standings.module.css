@@ -38,3 +38,31 @@
 .cta:disabled { cursor: default; background: #0f2d1d; box-shadow: none; font: var(--weight-ui-strong) 16px var(--font-ui); }
 .ghost { background: #0f2d1d; }
 .cta:focus-visible, .ghost:focus-visible { outline: 3px solid var(--cream); outline-offset: 3px; }
+
+/* On the desktop the body is no box of its own: its children sit straight in the panel's grid. */
+.body { display: contents; }
+
+/* Phase 14, on a phone: same shell as the end-of-hand panel. --r is the row height both halves share, so they line up. */
+.phone { --r: clamp(36px, (100dvh - 170px) / 4, 48px); zoom: 1; width: calc(100vw - 12px); max-width: 860px; height: calc(100dvh - 8px); max-height: 420px; grid-template-rows: auto minmax(0, 1fr) auto; gap: 0; padding: 0; overflow: hidden; }
+.phone .head { gap: 10px; min-height: 48px; padding: 2px 156px 2px 14px; /* Leave and Rules sit in this corner */ }
+.phone .head h2 { font-size: 22px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phone .big { font-size: 30px; }
+.phone .meta { flex: none; font-size: 13px; }
+.phone .body { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 8px; align-items: start; overflow-y: auto; overscroll-behavior: contain; padding: 0 14px; }
+.phone .ranking { padding-top: 48px; gap: 4px; }
+.phone .ranking li { height: var(--r); grid-template-columns: 34px minmax(0, 1fr) 46px 40px; gap: 8px; padding: 0 10px; }
+.phone .bar { display: none; }
+.phone .rank { font-size: 22px; }
+.phone .name { font-size: 15px; gap: 6px; }
+.phone .stack { font-size: 21px; }
+.phone .net { font-size: 14px; }
+.phone .gridWrap { padding: 0; overscroll-behavior: contain; }
+.phone .grid { border-collapse: separate; border-spacing: 0 4px; margin-top: -4px; }
+.phone .grid :is(th, td) { min-width: 44px; height: var(--r); padding: 0 4px; text-align: center; }
+.phone .grid thead th { height: 44px; padding: 0; }
+.phone .grid thead a { display: grid; place-items: center; height: 44px; font-weight: var(--weight-ui-strong); }
+/* The names are on the left already; screen readers still get them with each row. */
+.phone .grid :is(thead th:first-child, tbody th) { position: absolute; width: 1px; min-width: 0; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+.phone .won { background: rgb(255 255 255 / 0.08); border-radius: 8px; }
+.phone .foot { min-height: 54px; padding: 4px 14px 6px; border-top: 1px solid rgb(251 243 224 / 0.15); }
+.phone .cta { min-height: 44px; font-size: 18px; padding: 0 18px; }

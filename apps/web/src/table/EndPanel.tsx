@@ -21,6 +21,8 @@ interface Props {
   onStandings: () => void;
   /** Replay page: its controls instead of the footer. */
   controls?: ReactNode;
+  /** Phase 14 (your pick A): result first. The score and everyone's points up top, the hands scroll below, the button stays put. */
+  phone?: boolean;
 }
 
 /** English first, hanzi beside it. Xiamen-only wins keep pinyin + a one-line explanation (DESIGN.md Voice). */
@@ -50,7 +52,7 @@ const Item = ({ r }: { r: Reason }) => {
 
 const signed = (n: number) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
 
-export const EndPanel = ({ view: v, seats, match, timeLeftMs, onReady, onStandings, controls }: Props) => {
+export const EndPanel = ({ view: v, seats, match, timeLeftMs, onReady, onStandings, controls, phone = false }: Props) => {
   if (v.phase.kind !== 'over') return null;
   const { result, hands } = v.phase;
   const winner = result.winner;
@@ -67,10 +69,14 @@ export const EndPanel = ({ view: v, seats, match, timeLeftMs, onReady, onStandin
   const imReady = ready?.seats.includes(v.seat) ?? false;
   const readyCount = ready ? ready.humans.filter((x) => ready.seats.includes(x)).length : 0;
   const next = match?.next ?? null;
+  const points = (x: Seat) => match && delta && <>
+    <b className={`${s.delta} ${delta[x]! > 0 ? s.up : ''}`} aria-label={`${nameOf(seats, x)} this hand`}>{signed(delta[x]!)}</b>
+    <span className={s.stack} aria-label={`${nameOf(seats, x)} stack`}>{match.stacks[x]}</span>
+  </>;
 
   return (
     <motion.div className={s.dim} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={PANEL}>
-      <motion.section className={s.panel} role="dialog" aria-label="End of hand" initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} transition={PANEL}>
+      <motion.section className={`${s.panel} ${phone ? s.phone : ''}`} role="dialog" aria-label="End of hand" initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} transition={PANEL}>
         <header className={s.head}>
           <span className={s.big}>{winner === null ? '流局' : '胡'}</span>
           <h2>{winner === null ? 'Draw game' : `${nameOf(seats, winner)} wins!`}</h2>
@@ -78,6 +84,7 @@ export const EndPanel = ({ view: v, seats, match, timeLeftMs, onReady, onStandin
             {match && `Hand ${match.hand + 1} · `}Gold <span className={s.hz}>金</span> <Tile id={v.goldIndicator} gold />
           </span>
         </header>
+        <div className={s.body}>
         <p className={s.sub}>
           {win ? (
             <>
@@ -101,13 +108,17 @@ export const EndPanel = ({ view: v, seats, match, timeLeftMs, onReady, onStandin
             <span className={s.total}>= {score.pay}</span>
           </div>
         )}
-        {match && <div className={`${s.row} ${s.cols}`} aria-hidden>
-          <span /><span /><span>This hand</span><span>Stack</span>
-        </div>}
+        {match && (phone
+          ? <div className={s.points}>
+              {order.map((x) => <div key={x}><SeatPlate seat={x} view={v} seats={seats} active={x === winner} />{points(x)}</div>)}
+            </div>
+          : <div className={`${s.row} ${s.cols}`} aria-hidden>
+              <span /><span /><span>This hand</span><span>Stack</span>
+            </div>)}
         {order.map((x, i) => (
           <motion.div
             key={x}
-            className={`${s.row} ${match ? '' : s.noScore} ${x === winner ? s.winner : ''}`}
+            className={`${s.row} ${match && !phone ? '' : s.noScore} ${x === winner ? s.winner : ''}`}
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ ...PANEL, delay: 0.1 + i * ROW_STAGGER }}
@@ -122,12 +133,10 @@ export const EndPanel = ({ view: v, seats, match, timeLeftMs, onReady, onStandin
               <Melds melds={v.players[x]!.melds} />
               <Flowers ids={v.players[x]!.flowers} />
             </div>
-            {match && delta && <>
-              <b className={`${s.delta} ${delta[x]! > 0 ? s.up : ''}`} aria-label={`${nameOf(seats, x)} this hand`}>{signed(delta[x]!)}</b>
-              <span className={s.stack} aria-label={`${nameOf(seats, x)} stack`}>{match.stacks[x]}</span>
-            </>}
+            {!phone && points(x)}
           </motion.div>
         ))}
+        </div>
         <footer className={s.foot}>
           {controls ?? (!match ? null : match.over ? (
             <>

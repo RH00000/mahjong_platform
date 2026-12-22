@@ -1,0 +1,8 @@
+/* Over everything at the table: the end panel (15), the Rules drawer (19) and its buttons (20). */
+.cover { display: none; position: fixed; inset: 0; z-index: 30; background: var(--felt); padding: 28px; overflow: auto; }
+@media (orientation: portrait) { .cover { display: flex; flex-direction: column; justify-content: safe center; align-items: flex-start; gap: 14px; } }
+.cover h2 { margin: 0; font: 400 34px/1.05 var(--font-display); }
+.cover p { margin: 0; font-size: 17px; color: var(--cream-muted); text-wrap: pretty; }
+/* A phone on its side with three tile backs on it. */
+.phone { --tile-w: 24px; display: flex; align-items: center; justify-content: center; gap: 4px; width: 132px; height: 66px; margin-bottom: 10px; border-radius: 12px; box-shadow: inset 0 0 0 4px var(--cream); }
+.turn { min-height: 48px; display: flex; align-items: center; gap: 14px; font-size: 16px; }

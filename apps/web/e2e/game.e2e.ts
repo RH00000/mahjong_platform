@@ -1,65 +1,40 @@
 import type { FinishedMatch } from '@mahjong/server/src/store';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 // A relative path: Playwright compiles TypeScript only outside node_modules, and the package link lives inside it.
 import { replayMatch } from '../../server/src/replay';
 import { SERVER_PORT } from '../playwright.config';
-import { expectPanel, readPanel, streaks, type Shown } from './panel';
-
-/** In a live game the moment can pass (the hand ends, another player acts), so a click gives up after 1 s instead of waiting for the whole test timeout. */
-const tryClick = (l: Locator) => l.click({ timeout: 1000 }).then(() => true, () => false);
-
-/**
- * How many of my own discards the server has sent back, counted from the page's socket.
- * Not from my pond: the next seat can claim the tile out of it before a check looks (phase 12, a CI failure).
- * Call it before the page opens its socket.
- */
-const mine = new WeakMap<Page, { n: number }>();
-const watchDiscards = (page: Page) => {
-  const c = { n: 0 };
-  mine.set(page, c);
-  page.on('websocket', (ws) => ws.on('framereceived', ({ payload }) => {
-    const m = JSON.parse(String(payload)) as { type: string; event?: { type: string; seat?: number } | null; view?: { seat: number } };
-    if (m.type === 'state' && m.event?.type === 'discard' && m.event.seat === m.view?.seat) c.n++;
-  }));
-};
-
-/** One step of play: take any call offered, else pick a Chow version, else discard the selected tile. Returns true on a discard. */
-const step = async (page: Page) => {
-  const call = page.locator('[class*="_btn_"]:not(:disabled)').filter({ hasNotText: 'Pass' }).first();
-  if (await call.isVisible().catch(() => false)) return void (await tryClick(call));
-  const option = page.getByRole('group', { name: /^Choose/ }).getByRole('button').first();
-  if (await option.isVisible().catch(() => false)) return void (await tryClick(option));
-  const tile = page.getByLabel('Your hand').locator('button[aria-pressed="true"]:not(:disabled)');
-  if (!(await tile.isVisible().catch(() => false))) return false;
-  // The server must send my discard back within 2 s. Its bot would play my turn after 15 s, so without this a client whose clicks do nothing still finishes the game.
-  const c = mine.get(page)!;
-  const before = c.n;
-  if (!(await tryClick(tile))) return false;
-  await expect.poll(() => c.n, { message: 'my discard reached the server and came back', timeout: 2000 }).toBe(before + 1);
-  return true;
-};
+import { expectLongScoreFits, expectPanel, phonePanelProblems, phoneStandingsProblems, readPanel, streaks, type Shown } from './panel';
+import { layoutProblems, phone, startWithBots, step, tryClick, watchDiscards } from './play';
 
 /** The longest name Home allows (20 characters), so the layout is checked at its worst. */
 const NAME = 'Maximilian Wellingto';
 
+// Phase 14: the same match on a desktop and on a sideways phone, where the table's own layout is checked all the way through.
+for (const [where, use, onPhone] of [['desktop', {}, false], ['landscape phone', phone(750, 340), true]] as const) test.describe(where, () => {
+test.use(use);
 test('a whole match against 3 bots: each hand scored, the standings match the engine, then a rematch', async ({ page }, info) => {
   watchDiscards(page);
-  await page.goto('/');
-  await page.getByLabel('Your name').fill(NAME);
-  await page.getByRole('button', { name: 'Create room' }).click();
-  await page.getByRole('button', { name: /with bots/ }).click();
-  await expect(page.getByLabel('Your hand')).toBeVisible();
+  if (onPhone) await page.emulateMedia({ reducedMotion: 'reduce' }); // for layoutProblems
+  await startWithBots(page, NAME);
 
   const end = page.getByRole('dialog', { name: 'End of hand' });
   const standings = page.getByRole('dialog', { name: 'Final standings' });
   /** What each end panel showed, checked against the engine once the match is stored. */
   const shown: Shown[] = [];
   let discards = 0;
+  let longScore = false; // checked once, on the first hand whose score has a 水 item
   while (!(await standings.isVisible())) {
     if (await end.isVisible()) {
       const p = await readPanel(end);
       if (shown.at(-1)?.hand !== p.hand) {
         shown.push(p);
+        if (onPhone) expect(await phonePanelProblems(end), p.hand).toEqual([]);
+        if (onPhone && !longScore && (p.tally?.nums.length ?? 0) > 1) {
+          longScore = true;
+          await page.setViewportSize({ width: 667, height: 320 });
+          await expectLongScoreFits(end);
+          await page.setViewportSize({ width: 750, height: 340 });
+        }
         if (shown.length === 1) {
           // Each row is [seat plate, tiles, change, stack]: no plate may run into its hand.
           const overlaps = await end.locator('[class*="_row_"]:not([class*="_cols_"])').evaluateAll((rows) =>
@@ -67,16 +42,31 @@ test('a whole match against 3 bots: each hand scored, the standings match the en
           );
           expect(overlaps).toEqual([false, false, false, false]);
           await page.screenshot({ path: info.outputPath('end-of-hand.png') });
+          if (onPhone) {
+            // Upright, the turn-sideways screen covers this panel too, not just the table.
+            await page.setViewportSize({ width: 390, height: 664 });
+            const onTop = () => page.evaluate(() => [[195, 60], [195, 330], [195, 600]].every(([x, y]) => document.elementFromPoint(x!, y!)?.closest('section')?.ariaLabel === 'Turn your phone sideways'));
+            await expect.poll(onTop, 'turn-sideways is over the end panel').toBe(true);
+            await page.setViewportSize({ width: 750, height: 340 });
+          }
         }
       }
       await tryClick(end.getByRole('button', { name: /^(Next hand|See standings)$/ }));
-    } else if (await step(page)) discards++;
+    } else {
+      if (onPhone) expect(await layoutProblems(page)).toEqual([]);
+      if (await step(page)) discards++;
+    }
     if (discards === 10) await page.screenshot({ path: info.outputPath('table-mid-game.png') });
     await page.waitForTimeout(150); // a test-side polling pause; the game runs on the server's own clock
   }
   expect(discards, 'I discarded at least once, so the check above ran').toBeGreaterThan(0);
   await expect(standings.locator('li').last()).toHaveCSS('opacity', '1');
   await page.screenshot({ path: info.outputPath('standings.png') });
+  if (onPhone)
+    for (const [width, height] of [[667, 320], [844, 390], [750, 340]] as const) {
+      await page.setViewportSize({ width, height });
+      expect(await phoneStandingsProblems(standings), `${width}×${height}`).toEqual([]);
+    }
 
   // The engine's own totals for the stored match: replayed from its seed and every hand's actions.
   const link = standings.getByRole('link', { name: '1', exact: true });
@@ -100,13 +90,24 @@ test('a whole match against 3 bots: each hand scored, the standings match the en
   for (const [r, x] of order.entries())
     await expect(standings.locator('tbody tr').nth(r).locator('td')).toHaveText(hands.map((h) => cell(h.outcome!.delta[x]!)));
 
+  if (onPhone) {
+    // The match is over, so the corner's Leave goes home without the "a bot plays your seat" question. (Rematch: the desktop run.)
+    await page.getByRole('button', { name: 'Leave', exact: true }).tap();
+    await expect(page.getByLabel('Your name')).toHaveValue(NAME);
+    return;
+  }
+
   // Rematch (the only human): a new match at once, stacks back to 100.
   await standings.getByRole('button', { name: 'Rematch' }).click();
   await expect(standings).toBeHidden();
   await expect(page.getByLabel('Your hand')).toBeVisible();
   await expect(page.locator('[title="水 left in the match"]')).toHaveText(['100水', '100水', '100水', '100水']);
 });
+});
 
+for (const [name, use] of [['desktop', {}], ['landscape phone', phone(667, 320)]] as const)
+test.describe(name, () => {
+test.use(use);
 test('Leave in the corner: it asks first, Stay backs out, Yes goes home mid-match', async ({ page }, info) => {
   await page.goto('/');
   await page.getByLabel('Your name').fill('Leaver');
@@ -118,6 +119,8 @@ test('Leave in the corner: it asks first, Stay backs out, Yes goes home mid-matc
   const ask = page.getByRole('group', { name: 'Leave the match?' });
   await expect(ask).toBeVisible();
   await page.screenshot({ path: info.outputPath('leave-ask.png') });
+  const box = (await ask.boundingBox())!;
+  expect(box.x >= 0 && box.y >= 0 && box.x + box.width <= page.viewportSize()!.width && box.y + box.height <= page.viewportSize()!.height, 'the question is on the screen').toBe(true);
   await ask.getByRole('button', { name: 'Stay' }).click();
   await expect(ask).toBeHidden();
   await expect(page.getByLabel('Your hand')).toBeVisible(); // still at the table
@@ -129,6 +132,7 @@ test('Leave in the corner: it asks first, Stay backs out, Yes goes home mid-matc
   await expect(page.getByRole('button', { name: 'Create room' })).toBeEnabled();
   await page.getByRole('button', { name: 'Create room' }).click();
   await expect(page.getByRole('button', { name: /with bots/ })).toBeVisible(); // a fresh room, not "already in a room"
+});
 });
 
 test('the Rules button opens the guide over the table; Esc closes it first, R toggles it', async ({ page }) => {

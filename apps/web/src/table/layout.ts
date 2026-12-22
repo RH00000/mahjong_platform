@@ -33,10 +33,28 @@ const ROW_GAP = 4;
 /** Height of a pond with `rows` rows of tiles `w` wide: the faces, the gaps, and the side edge under the last row. */
 export const pondHeight = (w: number, rows: number) => rows * w * 1.36 + (rows - 1) * ROW_GAP + w * 0.13;
 
+/** The biggest tile, up to `maxW`, that fits `rows` rows in `space` px. */
+const fitTileW = (rows: number, space: number, maxW: number) =>
+  Math.min(maxW, Math.floor((space + ROW_GAP - rows * ROW_GAP) / (rows * 1.36 + 0.13)));
+
 /** All four ponds share one tile size: the biggest that fits the longest pond (your pick A). */
 export const pondTileW = (v: PlayerView) => {
   const rows = Math.max(1, ...v.players.map((p) => Math.ceil(p.discards.length / POND_COLS)));
-  return Math.min(POND_MAX_W, Math.floor((POND_SPACE + ROW_GAP - rows * ROW_GAP) / (rows * 1.36 + 0.13)));
+  return fitTileW(rows, POND_SPACE, POND_MAX_W);
+};
+
+/**
+ * Phase 14: on a phone the top and bottom ponds are wide and short, the side ponds narrow and tall (DESIGN.md).
+ * Each pair shares one tile size. `space` is the room each has in Table.module.css.
+ */
+export const PHONE_POND = {
+  middle: { cols: 10, space: 67, maxW: 22 },
+  side: { cols: 6, space: 155, maxW: 20 },
+} as const;
+export const phonePond = (v: PlayerView, seat: number) => {
+  const { cols, space, maxW } = PHONE_POND[(seat - v.seat) % 2 === 0 ? 'middle' : 'side'];
+  const rows = Math.max(1, ...[seat, (seat + 2) % 4].map((x) => Math.ceil(v.players[x]!.discards.length / cols)));
+  return { cols, w: fitTileW(rows, space, maxW) };
 };
 
 /** The wall strip (DESIGN.md): 20 tile backs of 4 tiles each. Backs leave from the left. */

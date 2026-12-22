@@ -44,3 +44,19 @@
 .recent a time { flex: none; color: var(--cream-muted); font-size: 14px; font-variant-numeric: tabular-nums; }
 .recent a:hover { box-shadow: inset 0 0 0 2px var(--cream-muted); }
 .recent a:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+
+/* Phase 14, on a phone (same query as phone.ts): one scrolling column; sideways, recent games go beside the form. */
+@media (pointer: coarse) and (max-device-width: 499px), (pointer: coarse) and (max-device-height: 499px) {
+  .home { height: auto; min-height: 100%; overflow: visible; padding: 20px; display: grid; gap: 20px 28px; align-content: start; }
+  .title, .form, .recent { position: static; width: auto; }
+  .title h1 { font-size: 38px; max-width: 8em; }
+  .title p { font-size: 17px; }
+  .decor { display: none; }
+  .form button, .form input { min-height: 48px; }
+  .recent a { min-height: 44px; align-items: center; }
+}
+@media (pointer: coarse) and (max-device-height: 499px) and (orientation: landscape), (pointer: coarse) and (max-device-width: 499px) and (orientation: landscape) {
+  .home { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .title h1 { font-size: 32px; max-width: none; white-space: nowrap; }
+  .recent { grid-column: 2; grid-row: 1 / 3; margin-top: 48px; align-self: start; /* below the Rules button */ }
+}

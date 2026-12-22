@@ -15,8 +15,8 @@ export const SeatPlate = ({ seat, view, seats, active, stack }: { seat: Seat; vi
       <span className={s.wind} title="Seat wind">{windOf(seat, view.banker)}</span>
       <b>{nameOf(seats, seat)}</b>
       {seat === view.seat && <span className={s.tag}>you</span>}
-      {seat === view.banker && <span className={s.tag}>Banker</span>}
-      {p && !p.bot && !p.connected && <span className={s.tag}>away</span>}
+      {seat === view.banker && <span className={`${s.tag} ${s.banker}`}>Banker</span>}
+      {p && !p.bot && !p.connected && <span className={`${s.tag} ${s.away}`}>away</span>}
       {stack !== undefined && <span className={s.stack} title="水 left in the match">{stack}<span className={s.shui}>水</span></span>}
     </div>
   );

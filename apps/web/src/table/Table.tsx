@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { MotionConfig } from 'motion/react';
 import type { PlayerView, Seat } from '@mahjong/engine';
 import type { ClientAction, LobbySeat, MatchView } from '@mahjong/server/src/protocol';
+import { usePhone } from '../phone';
 import { RulesDrawer } from '../rules/RulesDrawer';
 import { Tile } from '../tiles/Tile';
 import { tileName } from '../tiles/faces';
@@ -10,9 +11,10 @@ import { ClaimBar } from './ClaimBar';
 import { EndPanel } from './EndPanel';
 import { Leave } from './Leave';
 import { Standings } from './Standings';
+import { TurnSideways } from './TurnSideways';
 import { Flowers, Melds, nameOf, SeatPlate } from './parts';
 import { Hand } from './Hand';
-import { handLayout, pondTileW, spotOf, wallBacks } from './layout';
+import { handLayout, phonePond, POND_COLS, pondTileW, spotOf, wallBacks } from './layout';
 import { ENTER, GoldFlip, MovingTile, StageScale } from './motion';
 import s from './Table.module.css';
 
@@ -33,27 +35,35 @@ interface Props {
   controls?: ReactNode;
 }
 
-const STAGE_W = 1280;
-const STAGE_H = 720;
+const DESKTOP = { width: 1280, height: 720 };
+/** Phase 14: what a sideways iPhone leaves in the browser, between its notch margins. */
+const PHONE = { width: 750, height: 340 };
+const PHONE_EDGE = 6; // px kept free left and right, for phones without a notch margin
 
-/** The table is laid out on a fixed 1280×720 stage, scaled up to fill bigger windows. */
-const useScale = () => {
-  const fit = () => Math.max(1, Math.min(innerWidth / STAGE_W, innerHeight / STAGE_H));
-  const [k, setK] = useState(fit);
+/** The table is laid out on a fixed stage: 1280×720, scaled up to fill bigger windows, or the phone's, scaled to fit. */
+const useStage = () => {
+  const phone = usePhone();
+  const [win, setWin] = useState({ w: innerWidth, h: innerHeight });
   useEffect(() => {
-    const on = () => setK(fit());
+    const on = () => setWin({ w: innerWidth, h: innerHeight });
     addEventListener('resize', on);
     return () => removeEventListener('resize', on);
   }, []);
-  return k;
+  const fit = ({ width, height }: typeof DESKTOP) => Math.min(win.w / width, win.h / height);
+  const desktop = fit(DESKTOP);
+  const phoneK = Math.min((win.w - 2 * PHONE_EDGE) / PHONE.width, win.h / PHONE.height);
+  return phone ? { phone, size: PHONE, k: phoneK, side: (win.w - PHONE.width * phoneK) / 2 } : { phone, size: DESKTOP, k: Math.max(1, desktop), side: 0 };
 };
 
 export const Table = ({ view: v, seq, seats, timeLeftMs, error, act, match, onReady, onLeave, controls }: Props) => {
-  const k = useScale();
+  const { phone, size, k, side } = useStage();
   const ph = v.phase;
   const acting: Seat | null = ph.kind === 'turn' ? ph.seat : ph.kind === 'claim' ? ph.from : null;
 
-  const pondW = { '--tile-w': `${pondTileW(v)}px` } as React.CSSProperties;
+  const pondStyle = (seat: number) => {
+    const { cols, w } = phone ? phonePond(v, seat) : { cols: POND_COLS, w: pondTileW(v) };
+    return { '--tile-w': `${w}px`, '--cols': cols } as React.CSSProperties;
+  };
   const others = ([1, 2, 3] as const).map((d) => ((v.seat + d) % 4) as Seat);
 
   // Nothing enters on the first render (a resume shows the table as it is). The gold flips only if the hand just started.
@@ -72,9 +82,9 @@ export const Table = ({ view: v, seq, seats, timeLeftMs, error, act, match, onRe
 
   return (
     <MotionConfig reducedMotion="user">
-    <div className={s.viewport}>
+    <div className={s.viewport} data-phone={phone || undefined} style={{ '--side': `${side}px`, '--tap': `${Math.max(44, 44 / k)}px` } as React.CSSProperties}>
       <StageScale.Provider value={k}>
-      <main className={s.stage} style={{ width: STAGE_W, height: STAGE_H, transform: `scale(${k})` }}>
+      <main className={s.stage} style={{ ...size, transform: `scale(${k})` }}>
         {others.map((seat) => {
           const p = v.players[seat]!;
           return (
@@ -93,7 +103,7 @@ export const Table = ({ view: v, seq, seats, timeLeftMs, error, act, match, onRe
         {v.players.map((p, seat) => {
           const ringLast = ph.kind === 'claim' && ph.from === seat;
           return (
-            <div key={seat} style={pondW} className={`${s.pond} ${s['pond_' + spotOf(seat, v.seat)]}`} aria-label={`Discards of ${nameOf(seats, seat as Seat)}`}>
+            <div key={seat} style={pondStyle(seat)} className={`${s.pond} ${s['pond_' + spotOf(seat, v.seat)]}`} aria-label={`Discards of ${nameOf(seats, seat as Seat)}`}>
               {/* my discards slide from my hand (layoutId); others' come from their side, since their hand tiles are hidden */}
               {p.discards.map((id, i) => (
                 <MovingTile key={id} id={id} enter={seat === v.seat ? false : enterFrom(seat as Seat)} selected={ringLast && i === p.discards.length - 1} />
@@ -104,7 +114,7 @@ export const Table = ({ view: v, seq, seats, timeLeftMs, error, act, match, onRe
 
         <div className={s.center}>
           <span className={s.indicator}><GoldFlip id={v.goldIndicator} flip={flipGold} /></span>
-          <span>Gold <span className={s.hz}>金</span>: {tileName(v.goldIndicator)}</span>
+          <span>Gold <span className={s.hz}>金</span><span className={s.goldName}>: {tileName(v.goldIndicator)}</span></span>
           <span className={s.wall} aria-hidden>
             {wallBacks(v.wallCount).map((b, i) => <i key={i} className={b.left ? '' : s.gone} />)}
           </span>
@@ -113,7 +123,7 @@ export const Table = ({ view: v, seq, seats, timeLeftMs, error, act, match, onRe
 
         <div className={s.actionBar}>
           {/* Nothing here once the hand is over: the end panel has the replay controls, and a copy behind it would stick out. */}
-          {ph.kind !== 'over' && (controls ?? <ClaimBar key={seq} view={v} timeLeftMs={timeLeftMs} note={error} act={act} />)}
+          {ph.kind !== 'over' && (controls ?? <ClaimBar key={seq} view={v} timeLeftMs={timeLeftMs} note={error} act={act} touch={phone} />)}
         </div>
 
         <div className={s.me}>
@@ -128,16 +138,17 @@ export const Table = ({ view: v, seq, seats, timeLeftMs, error, act, match, onRe
         {ph.kind === 'over' && createPortal(
           <div className={s.overlay} style={{ '--k': k } as React.CSSProperties}>
             {standings && match?.over && !controls
-              ? <Standings you={v.seat} seats={seats} match={match} onRematch={onReady} onLeave={onLeave} />
-              : <EndPanel view={v} seats={seats} match={match} timeLeftMs={timeLeftMs} onReady={onReady} onStandings={() => setStandings(true)} controls={controls} />}
+              ? <Standings you={v.seat} seats={seats} match={match} onRematch={onReady} onLeave={onLeave} phone={phone} />
+              : <EndPanel view={v} seats={seats} match={match} timeLeftMs={timeLeftMs} onReady={onReady} onStandings={() => setStandings(true)} controls={controls} phone={phone} />}
           </div>,
           document.body,
         )}
       </main>
       </StageScale.Provider>
       {/* Outside the scaled stage: the drawer is pinned to the window, which can be wider than the 16:9 stage. */}
-      {/* Not on the replay page (controls): it has its own Exit. */}
-      <RulesDrawer before={controls ? undefined : <Leave onLeave={onLeave} />} />
+      {/* The replay page (controls) has Exit instead: in its bar, or on a phone here. */}
+      <RulesDrawer before={controls ? phone && <Leave onLeave={onLeave} ask={false} label="Exit" /> : <Leave onLeave={onLeave} ask={!(phone && match?.over)} />} />
+      {phone && <TurnSideways key={seq} view={v} timeLeftMs={timeLeftMs} />}
     </div>
     </MotionConfig>
   );

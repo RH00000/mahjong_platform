@@ -22,3 +22,13 @@
 .watch { display: flex; padding: 3px; gap: 2px; border-radius: 10px; background: rgb(0 0 0 / 0.2); }
 .watch button { font: var(--weight-ui) 14px var(--font-ui); padding: 7px 10px; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .watch button.on { background: var(--cream); color: #1d1a16; }
+
+/* Phase 14, on a phone: at the right, under the thumb; More opens upward over the table. */
+.slim { justify-content: flex-end; gap: 6px; white-space: nowrap; }
+.slim button { min-width: var(--tap, 44px); height: var(--tap, 44px); /* no --tap in the end panel: it isn't scaled */ padding: 0 12px; }
+.slim .play { min-width: 88px; }
+.slim .count { min-width: 0; padding: 0 4px; font-size: 14px; }
+.more { position: relative; }
+.menu { position: absolute; z-index: 5; right: 0; bottom: calc(100% + 8px); display: grid; gap: 8px; padding: 10px; border-radius: 10px; background: rgb(11 26 18 / 0.95); }
+.menuRow { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.menu .watch button { flex: 1 0 auto; max-width: 100px; padding: 0 8px; }

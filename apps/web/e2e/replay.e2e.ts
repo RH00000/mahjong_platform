@@ -8,7 +8,8 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { SERVER_PORT } from '../playwright.config';
-import { expectNoSpillWhenLong, expectPanel, readPanel, streaks } from './panel';
+import { layoutProblems, phone } from './play';
+import { expectNoSpillWhenLong, expectPanel, phonePanelProblems, readPanel, streaks } from './panel';
 
 /** Plays a whole match (me + 3 bots, each of my moves picked by the bot, ready at once after each hand) straight over the socket. */
 const playBotGame = (name: string) =>
@@ -156,6 +157,87 @@ test('a finished match is listed on Home and replays move by move, hand by hand'
 
   await page.getByRole('button', { name: 'Exit' }).click();
   await expect(page.getByLabel('Your name')).toBeVisible();
+});
+
+test.describe('phone', () => {
+  test.use(phone(750, 340));
+
+  test('a slim bar steps through the match; More has speed, hand and seat; Exit is in the corner', async ({ page }, info) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' }); // for layoutProblems
+    const name = `Slim ${Date.now() % 100000}`;
+    await playBotGame(name);
+    // The match is saved just after its last message, so wait for it to be listed.
+    let id = '';
+    await expect.poll(async () => {
+      const list = (await (await fetch(`http://localhost:${SERVER_PORT}/games`)).json()) as { id: string; players: { name: string }[] }[];
+      return (id = list.find((g) => g.players.some((p) => p.name === name))?.id ?? '');
+    }, 'the match is saved').not.toBe('');
+    const game = (await (await fetch(`http://localhost:${SERVER_PORT}/games/${id}`)).json()) as FinishedMatch;
+    const { hands } = replayMatch(game.seed, game.hands.flat());
+    const L = hands.findIndex((h) => h.frames.length > 40);
+    expect(L, 'a hand long enough to fill the ponds').toBeGreaterThanOrEqual(0);
+
+    await page.goto(`/?replay=${id}&hand=${L}`);
+    const count = page.getByText(/^Move \d+ \/ \d+$/);
+    const more = page.getByRole('button', { name: 'More', exact: true });
+    const menu = page.getByRole('group', { name: 'More controls' });
+    const end = page.getByRole('dialog', { name: 'End of hand' });
+    /** Controls that are off the screen, or have something else on top of them. */
+    const blocked = () => page.evaluate(() => [...document.querySelectorAll('[class*="_slim_"] button')].filter((el) => {
+      const r = el.getBoundingClientRect();
+      const hit = [r.left + 6, (r.left + r.right) / 2, r.right - 6].map((x) => document.elementFromPoint(x, (r.top + r.bottom) / 2));
+      return hit.some((h) => !h || !el.contains(h));
+    }).map((el) => el.getAttribute('aria-label') ?? el.textContent));
+
+    // Every move of a long hand fits, at the smallest and the usual size.
+    for (const [width, height] of [[667, 320], [750, 340]] as const) {
+      await page.setViewportSize({ width, height });
+      await expect(count).toHaveText(`Move ${width === 667 ? 1 : hands[L]!.frames.length - 1} / ${hands[L]!.frames.length}`);
+      const [step, back] = width === 667 ? ['Next move', false] as const : ['Previous move', true] as const;
+      for (let m = 1; m < hands[L]!.frames.length - 1; m++) {
+        expect(await layoutProblems(page), `${width}, ${back ? 'back' : 'on'} ${m}`).toEqual([]);
+        await page.getByRole('button', { name: step }).tap();
+      }
+      expect(await blocked()).toEqual([]);
+      if (!back) await page.screenshot({ path: info.outputPath('slim.png') });
+    }
+
+    // More: its buttons are all reachable, it changes the seat and the speed, and a tap elsewhere closes it.
+    await page.setViewportSize({ width: 667, height: 320 });
+    await expect(menu).toBeHidden();
+    await more.tap();
+    await expect(menu).toBeVisible();
+    expect(await blocked()).toEqual([]);
+    await page.screenshot({ path: info.outputPath('more.png') });
+    const cut = await menu.getByRole('button', { name: /^Bot / }).evaluateAll((bs) => bs.filter((b) => b.scrollWidth > b.clientWidth).map((b) => b.textContent));
+    expect(cut, 'bot names cut off').toEqual([]);
+    await expect(menu.getByRole('group', { name: 'Hand', exact: true })).toHaveText(new RegExp(`Hand ${L + 1} / ${hands.length}`));
+    await menu.getByRole('button', { name: /^Speed 1×/ }).tap();
+    await expect(menu.getByRole('button', { name: /^Speed 2×/ })).toBeVisible();
+    const seat1 = menu.getByRole('group', { name: 'Watch from' }).getByRole('button').nth(1);
+    await seat1.tap();
+    await expect(seat1, 'still open, on the new seat').toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(() => layoutProblems(page), 'from seat 1').toEqual([]);
+    await page.getByLabel(/^Your hand/).tap({ position: { x: 5, y: 5 } });
+    await expect(menu).toBeHidden();
+
+    // At the end of the hand the bar is in the panel, with the hand picker out in the open.
+    for (let m = 0; m < hands[L]!.frames.length; m++) await page.keyboard.press('ArrowRight');
+    await expect(end).toBeVisible();
+    await expect(end.locator('[class*="_row_"]').last()).toHaveCSS('opacity', '1');
+    expect(await phonePanelProblems(end)).toEqual([]);
+    expect(await blocked()).toEqual([]);
+    await page.screenshot({ path: info.outputPath('slim-end.png') });
+    await more.tap();
+    expect(await blocked()).toEqual([]);
+    const to = L < hands.length - 1 ? L + 1 : L - 1;
+    await end.getByRole('button', { name: to > L ? 'Next hand' : 'Previous hand' }).tap();
+    await expect(count).toHaveText(`Move 1 / ${hands[to]!.frames.length}`);
+    await expect(menu, 'a tap outside closed it').toBeHidden();
+
+    await page.getByRole('button', { name: 'Exit' }).tap();
+    await expect(page.getByLabel('Your name')).toBeVisible();
+  });
 });
 
 test('an old v1 single-hand game still replays', async ({ page }) => {

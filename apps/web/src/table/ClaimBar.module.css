@@ -35,4 +35,14 @@
 .option:hover { background: rgb(255 255 255 / 0.16); }
 .optTiles { --tile-w: 30px; display: flex; gap: 1px; padding-bottom: 4px; }
 
+/* Phase 14, on a phone: no key badges, and the bar and its picker end at the right edge, under the thumb. */
+[data-phone] .k { display: none; }
+[data-phone] .bar { justify-content: flex-end; gap: 8px; }
+[data-phone] .btn { height: var(--tap); gap: 5px; font-size: 17px; padding: 0 12px; }
+[data-phone] .hz { font-size: 21px; }
+[data-phone] .msg { font-size: 14px; }
+[data-phone] .timer { width: 40px; order: -1; }
+[data-phone] .picker { left: auto; right: 0; transform: none; bottom: calc(100% + 6px); padding: 8px; gap: 8px; }
+[data-phone] .optTiles { --tile-w: 28px; }
+
 @media (prefers-reduced-motion: reduce) { .timer i span { transition: none; } }

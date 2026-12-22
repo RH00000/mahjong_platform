@@ -43,3 +43,7 @@ body {
   min-width: 1280px; /* desktop only in v1 */
   min-height: 720px;
 }
+/* Same query as phone.ts: without this a phone zooms out to fit 1280px. */
+@media (pointer: coarse) and (max-device-width: 499px), (pointer: coarse) and (max-device-height: 499px) {
+  body { min-width: 0; min-height: 0; }
+}

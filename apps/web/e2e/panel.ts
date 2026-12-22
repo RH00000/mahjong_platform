@@ -38,7 +38,9 @@ export const expectNoSpillWhenLong = async (end: Locator) => {
 export const readPanel = async (end: Locator): Promise<Shown> => {
   await expect(end.locator('[class*="_row_"]').last()).toHaveCSS('opacity', '1'); // the rows have finished coming in
   expect(await spill(end), 'content past the panel edge').toEqual([]);
-  const rows = await end.locator('[class*="_row_"]:not([class*="_cols_"])').evaluateAll((rs) =>
+  // On a phone the points have their own strip, above the hands.
+  const strip = end.locator('[class*="_points_"] > *');
+  const rows = await ((await strip.count()) ? strip : end.locator('[class*="_row_"]:not([class*="_cols_"])')).evaluateAll((rs) =>
     rs.map((r) => ({
       wind: r.querySelector('[title="Seat wind"]')!.textContent!,
       delta: r.querySelector('[aria-label$=" this hand"]')?.textContent ?? null,
@@ -98,3 +100,79 @@ export const streaks = (hands: HandReplay[]): number[] => {
     return at;
   });
 };
+
+/** Phase 14, "result first" on a phone: what's wrong with the panel as it opens, before any scrolling. */
+export const phonePanelProblems = (end: Locator) =>
+  end.evaluate((d) => {
+    const out: string[] = [];
+    const one = (sel: string) => d.querySelector(sel);
+    const body = one('[class*="_body_"]')!.getBoundingClientRect();
+    const within = (el: Element | null | undefined, r: DOMRect, what: string) => {
+      const b = el?.getBoundingClientRect();
+      if (b && (b.top < r.top - 1 || b.bottom > r.bottom + 1 || b.left < r.left - 1 || b.right > r.right + 1)) out.push(`${what} isn't in view`);
+    };
+    within(d, new DOMRect(0, 0, innerWidth, innerHeight), 'the panel');
+    within(one('[class*="_points_"]'), body, 'the points');
+    within(one('[aria-label="Score"]'), body, 'the score');
+    // Only a score with many items may push the winner's hand below the fold.
+    if (d.querySelectorAll('[aria-label="Score"] [class*="_chip_"]').length <= 3) within(one('[class*="_winner_"] [class*="_hand_"]'), body, "the winner's hand");
+    const button = [...d.querySelectorAll('footer button')].at(-1)!.getBoundingClientRect();
+    if (button.height < 44 || button.bottom > innerHeight) out.push('the button is too small or cut off');
+    const corner = document.querySelector('[class*="_corner_"]')!.getBoundingClientRect();
+    for (const el of d.querySelectorAll('header > *')) if (el.getBoundingClientRect().right > corner.left) out.push(`under Leave and Rules: ${el.textContent}`);
+    // The hands below: all four are there, and the last one can be scrolled to.
+    const hands = [...d.querySelectorAll('[class*="_row_"] [class*="_tiles_"]')];
+    if (hands.length !== 4) out.push(`${hands.length} hands`);
+    if (getComputedStyle(one('[class*="_body_"]')!).overflowY !== 'auto') out.push("a finger can't scroll the hands"); // a script can, even when hidden
+    hands.at(-1)!.scrollIntoView({ block: 'end' });
+    within(hands.at(-1), body, 'the last hand, scrolled to,');
+    one('[class*="_body_"]')!.scrollTop = 0;
+    return out;
+  });
+
+/** Rigged: pad the score to 7 items with a wide label (seeded bot hands never had more than 5). Needs a score with an item. The caller picks the screen size. */
+export const expectLongScoreFits = async (end: Locator) => {
+  await end.evaluate((d) => {
+    const items = d.querySelectorAll('[aria-label="Score"] [class*="_plus_"]');
+    for (let i = items.length; items.length && i < 7; i++) {
+      const pad = items[items.length - 1]!.cloneNode(true) as HTMLElement;
+      pad.dataset.pad = '';
+      pad.querySelector('[class*="_chip_"] > span')!.textContent = 'Concealed pung 暗刻';
+      items[items.length - 1]!.after(pad);
+    }
+  });
+  expect(await phonePanelProblems(end), 'a 7-item score').toEqual([]);
+  expect(await spill(end), 'a 7-item score').toEqual([]);
+  await end.evaluate((d) => d.querySelectorAll('[data-pad]').forEach((x) => x.remove()));
+};
+
+/** Phase 14, the standings on a phone: what's wrong with them. The hand-by-hand is padded to 30 hands first, longer than the screen. */
+export const phoneStandingsProblems = (standings: Locator) =>
+  standings.evaluate((d) => {
+    const out: string[] = [];
+    const box = (el: Element) => el.getBoundingClientRect();
+    const wrap = d.querySelector('[class*="_gridWrap_"]')!;
+    const rows = [...wrap.querySelectorAll('tr')];
+    const pads = rows.flatMap((tr) => Array.from({ length: Math.max(0, 31 - tr.children.length) }, () => tr.appendChild(tr.lastElementChild!.cloneNode(true))));
+    const body = box(d.querySelector('[class*="_body_"]')!);
+    if (box(d).left < 0 || box(d).right > innerWidth || box(d).top < 0 || box(d).bottom > innerHeight) out.push('the panel is off the screen');
+    if (box(wrap).right > body.right + 1) out.push('a long match is wider than the panel');
+    const places = [...d.querySelectorAll('[class*="_ranking_"] li')];
+    places.forEach((li, i) => {
+      const td = box(rows[i + 1]!.querySelector('td')!), l = box(li);
+      if (Math.abs(td.top - l.top) > 1 || Math.abs(td.bottom - l.bottom) > 1) out.push(`row ${i + 1}: hands at ${td.top}-${td.bottom}, name at ${l.top}-${l.bottom}`);
+      if (l.top < body.top - 1 || l.bottom > body.bottom + 1) out.push(`row ${i + 1} isn't in view`);
+    });
+    for (const a of wrap.querySelectorAll('a')) if (box(a).width < 44 || box(a).height < 44) { out.push(`hand link ${box(a).width}×${box(a).height}`); break; }
+    if (getComputedStyle(wrap).overflowX !== 'auto') out.push("a finger can't scroll the hand by hand");
+    wrap.scrollLeft = 1e6;
+    const last = box(rows[1]!.lastElementChild!);
+    if (last.right > box(wrap).right + 1) out.push("can't scroll to the last hand");
+    wrap.scrollLeft = 0;
+    pads.forEach((x) => (x as Element).remove());
+    const corner = box(document.querySelector('[class*="_corner_"]')!);
+    for (const el of d.querySelectorAll('header > *')) if (box(el).right > corner.left) out.push(`under Leave and Rules: ${el.textContent}`);
+    const buttons = [...d.querySelectorAll('footer button')];
+    if (buttons.length !== 1 || box(buttons[0]!).height < 44) out.push('the footer has one tappable button, Rematch');
+    return out;
+  });

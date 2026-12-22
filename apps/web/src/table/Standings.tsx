@@ -11,6 +11,8 @@ interface Props {
   match: MatchView;
   onRematch: () => void;
   onLeave: () => void;
+  /** Phase 14 (your pick A): the ranking on the left, each player's hands on the same row on the right. */
+  phone?: boolean;
 }
 
 const START = 100; // rules.md: every 考 starts at 100 水
@@ -25,7 +27,7 @@ export const ranks = (stacks: number[]): string[] =>
   });
 
 /** Phase 10: after the last hand. Ranking with stack bars, then hand by hand (each column opens that hand's replay). */
-export const Standings = ({ you, seats, match, onRematch, onLeave }: Props) => {
+export const Standings = ({ you, seats, match, onRematch, onLeave, phone = false }: Props) => {
   const r = ranks(match.stacks);
   const order = ([0, 1, 2, 3] as Seat[]).sort((a, b) => match.stacks[b]! - match.stacks[a]! || a - b);
   const top = Math.max(...match.stacks, 1);
@@ -36,13 +38,14 @@ export const Standings = ({ you, seats, match, onRematch, onLeave }: Props) => {
 
   return (
     <motion.div className={s.dim} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={PANEL}>
-      <motion.section className={s.panel} role="dialog" aria-label="Final standings" initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} transition={PANEL}>
+      <motion.section className={`${s.panel} ${phone ? s.phone : ''}`} role="dialog" aria-label="Final standings" initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} transition={PANEL}>
         <header className={s.head}>
           <span className={s.big}>终</span>
           <h2>{match.stacks[you] === top ? 'You win the match!' : `${nameOf(seats, order[0]!)} wins the match`}</h2>
           <span className={s.meta}>{match.history.length} hands · one 考 from 100 水</span>
         </header>
 
+        <div className={s.body}>
         <ol className={s.ranking} aria-label="Ranking">
           {order.map((x, i) => (
             <motion.li key={x} className={x === you ? s.me : ''} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ ...PANEL, delay: 0.1 + i * ROW_STAGGER }}>
@@ -77,10 +80,12 @@ export const Standings = ({ you, seats, match, onRematch, onLeave }: Props) => {
             </tbody>
           </table>
         </div>
+        </div>
 
         <footer className={s.foot}>
           <span className={s.note}>{ready && `${want} / ${ready.humans.length} want a rematch`}</span>
-          <button className={s.ghost} onClick={onLeave}>Leave</button>
+          {/* On a phone the corner's Leave is right there. */}
+          {!phone && <button className={s.ghost} onClick={onLeave}>Leave</button>}
           {/* autoFocus: Enter is rematch */}
           <button className={s.cta} autoFocus disabled={imIn} onClick={onRematch}>{imIn ? 'Waiting for others…' : 'Rematch'}</button>
         </footer>

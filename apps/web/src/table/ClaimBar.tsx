@@ -10,6 +10,8 @@ interface Props {
   timeLeftMs: number | null;
   note: string | null;
   act: (a: ClientAction) => void;
+  /** On a phone: say tap, not keys. */
+  touch?: boolean;
 }
 
 const LABEL: Record<GroupKind, { en: string; hz?: string; key: string; keyName: string }> = {
@@ -41,7 +43,7 @@ export const Countdown = ({ ms }: { ms: number }) => {
 };
 
 /** Remount per decision (key = seq), so the pressed state and the picker reset. */
-export const ClaimBar = ({ view, timeLeftMs, note, act }: Props) => {
+export const ClaimBar = ({ view, timeLeftMs, note, act, touch = false }: Props) => {
   const groups = claimGroups(view);
   const [pressed, setPressed] = useState<GroupKind | null>(null);
   const [picking, setPicking] = useState<Group | null>(null);
@@ -79,7 +81,7 @@ export const ClaimBar = ({ view, timeLeftMs, note, act }: Props) => {
 
   const canDiscard = view.legal.some((a) => a.type === 'discard');
   const inWindow = view.phase.kind === 'claim' || view.phase.kind === 'opening';
-  const message = note ?? (pressed && inWindow && !groups.length ? 'Waiting for others…' : canDiscard && !groups.length ? 'Your turn · ← → select · Enter or click again to discard' : '');
+  const message = note ?? (pressed && inWindow && !groups.length ? 'Waiting for others…' : canDiscard && !groups.length ? (touch ? 'Your turn · Tap a tile, tap again to discard' : 'Your turn · ← → select · Enter or click again to discard') : '');
 
   return (
     <div className={s.bar}>
