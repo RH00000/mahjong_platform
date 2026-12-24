@@ -27,7 +27,6 @@ const STEP_SECONDS = Number(process.env.STEP_SECONDS ?? 120);
 const K6 = process.env.K6 ?? 'k6';
 const REMOTE = process.env.REMOTE?.replace(/\/$/, '');
 const HTTP = REMOTE ?? `http://localhost:${PORT}`;
-if (REMOTE && process.env.PROFILE) throw new Error('PROFILE only works on a local server');
 /** Phase 11: every k6 socket comes from this one machine, so the per-IP and room limits would cut the test off. */
 const NO_LIMITS = { MAX_CONNS_PER_IP: '100000', MAX_ROOMS_PER_IP: '100000', MAX_ROOMS: '100000' };
 // Their own databases, so load games never reach the home page's recent games or the dev server's restore.
@@ -94,18 +93,24 @@ const stopServer = (child: ChildProcess) =>
 
 // ---- Phase 13: the server on the VM ---------------------------------------------
 
-const [ssh, ...sshArgs] = process.env.SSH?.split(' ') ?? ['ssh', '-i', join(homedir(), '.ssh', 'oracle_mahjong'), '-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=15', 'ubuntu@xmahjong.duckdns.org'];
-const onVm = (cmd: string, input = '') => execFileSync(ssh!, [...sshArgs, cmd], { input, stdio: ['pipe', 'pipe', 'inherit'] }).toString().trim();
+const [ssh, ...sshArgs] = process.env.SSH?.split(' ') ?? ['ssh', '-i', join(homedir(), '.ssh', 'oracle_mahjong'), '-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=15', 'ubuntu@129.146.171.97'];
+const onVm = (cmd: string, input = '') => execFileSync(ssh!, [...sshArgs, cmd], { input, stdio: ['pipe', 'pipe', 'inherit'], maxBuffer: 2 ** 30 }).toString().trim();
 
+/** The copy lets no web page in: a real visitor's match or visit would be deleted with it. k6 sends no Origin, so it gets in. */
+const NO_PAGES = "ALLOWED_ORIGINS: 'https://nobody.invalid'";
 /** On top of the VM's own compose.yml, as another project: so other volumes, apart from the TLS certificate's. */
 const COPY_YML = `services:
   server:
-    environment: { ${Object.entries(NO_LIMITS).map(([k, v]) => `${k}: '${v}'`).join(', ')}, SENTRY_DSN: '' }
+    environment: { ${Object.entries(NO_LIMITS).map(([k, v]) => `${k}: '${v}'`).join(', ')}, ${NO_PAGES}, SENTRY_DSN: '' }${process.env.PROFILE ? "\n    command: ['node', '--cpu-prof', '--cpu-prof-dir=/tmp/prof', '--import', 'tsx', 'src/main.ts']" : ''}
 volumes:
   caddydata: { external: true, name: mahjong_caddydata }
 `;
 const COPY = 'docker compose -p mahjong-load -f compose.yml -f load.yml';
-const RESTORE = `cd ~/mahjong && { ${COPY} down -v; docker compose up -d; }`;
+const SWAP_BACK = `${COPY} down -v; docker compose up -d`;
+/** The VM swaps back by itself after this long, in case this laptop dies or loses its network. */
+const WATCHDOG_SECONDS = LEVELS.length * (STEP_SECONDS + 120) + 300;
+const RESTORE = `cd ~/mahjong && { kill -- -$(cat load.pid); rm -f load.pid; ${SWAP_BACK}; }`;
+let k6: ChildProcess | null = null;
 
 /** Checks first, then takes the live site down. From then on, any exit of this process brings it back. */
 const takeOver = () => {
@@ -114,17 +119,21 @@ const takeOver = () => {
   onVm('cat > ~/mahjong/load.yml', COPY_YML);
   onVm(`cd ~/mahjong && ${COPY} config -q`);
   console.log(`If this process gets killed, bring the live site back with:\n  ${[ssh, ...sshArgs].join(' ')} '${RESTORE}'\n`);
+  onVm(`cd ~/mahjong && { setsid nohup sh -c 'sleep ${WATCHDOG_SECONDS}; rm -f load.pid; ${SWAP_BACK}' > /dev/null 2>&1 < /dev/null & echo $! > load.pid; }`);
   process.on('exit', () => {
+    k6?.kill(); // or it would go on playing, on the real site
     console.log('\nbringing the live site back');
     try {
       onVm(RESTORE);
-      console.log(execFileSync('curl', ['-fsS', '--retry', '30', '--retry-delay', '2', '--retry-all-errors', `${REMOTE}/health`]).toString());
+      const health = execFileSync('curl', ['-fsS', '--retry', '30', '--retry-delay', '2', '--retry-all-errors', `${REMOTE}/health`]).toString();
+      console.log(health);
+      if (!health.includes('"redis":"up","postgres":"up"')) throw new Error('a database is down');
     } catch (e) {
       console.error(`THE LIVE SITE MAY STILL BE DOWN (${(e as Error).message}). Run the command printed at the start.`);
       process.exitCode = 1;
     }
   });
-  for (const sig of ['SIGINT', 'SIGTERM'] as const) process.once(sig, () => process.exit(130));
+  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.once(sig, () => process.exit(130));
   onVm('cd ~/mahjong && docker compose stop');
 };
 
@@ -139,6 +148,28 @@ const startCopy = async () => {
   throw new Error('the copy did not start in 2 min');
 };
 
+/** The newest one: a server that started before Postgres was ready exited, left a profile too, and was restarted. Names start with the time. */
+const LAST_PROFILE = 'p() { docker cp mahjong-load-server-1:/tmp/prof -; }; p | tar -xO "$(p | tar -t | grep cpuprofile | sort | tail -1)"';
+/** With PROFILE: stops the copy's server (Node writes the profile on a clean exit) and brings the file here. */
+const fetchProfile = (tables: number) => {
+  onVm(`cd ~/mahjong && ${COPY} stop -t 60 server`);
+  writeFileSync(join(outDir, `step-${tables}.cpuprofile`), onVm(LAST_PROFILE));
+};
+/** The profile starts with the server, k6 a little later: this is how much later, in seconds. */
+const serverAge = () => Number(onVm('echo $(( $(date +%s) - $(date -d "$(docker inspect -f "{{.State.StartedAt}}" mahjong-load-server-1)" +%s) ))'));
+
+/** With PROFILE: /stats every 5 s. Its numbers cover the step so far, so a p99 that jumps shows when the slow moves came. */
+const pollStats = async () => {
+  const from = Date.now();
+  const seen: (ServerStats & { t: number })[] = [];
+  while (Date.now() - from < STEP_SECONDS * 1000) {
+    await new Promise((r) => setTimeout(r, 5000));
+    const s = await getStats().catch(() => null);
+    if (s) seen.push({ t: Math.round((Date.now() - from) / 1000), ...s });
+  }
+  return seen;
+};
+
 const SAMPLE_SECONDS = 5;
 interface VmUse { cpu: number; steal: number; minFreeMb: number; maxSwapMb: number; samples: Record<string, number>[] }
 /** The VM's CPU and memory during a step, from vmstat. Its first line is an average since boot, so it's left out. */
@@ -148,7 +179,8 @@ const watchVm = (): Promise<VmUse> =>
     let out = '';
     child.stdout.on('data', (d: Buffer) => (out += d));
     child.on('error', reject);
-    child.on('close', () => {
+    child.on('close', (code) => {
+      if (code) console.error(`vmstat stopped early (${code}): this step's CPU and memory are partial`);
       const [, head, , ...lines] = out.trim().split('\n').map((l) => l.trim().split(/\s+/));
       const samples = lines.map((l) => Object.fromEntries(head!.map((k, i) => [k, Number(l[i])])));
       if (!samples.length) return reject(new Error(`no vmstat samples:\n${out}`));
@@ -162,7 +194,7 @@ const watchVm = (): Promise<VmUse> =>
 
 const runK6 = (tables: number, exportPath: string) =>
   new Promise<number>((resolve, reject) => {
-    const k6 = spawn(
+    k6 = spawn(
       K6,
       ['run', '--quiet', '-e', `TABLES=${tables}`, '-e', `DURATION=${STEP_SECONDS}s`, '-e', `WS_URL=${HTTP.replace(/^http/, 'ws')}`,
         ...['THINK_MIN_MS', 'THINK_MAX_MS'].flatMap((k) => (process.env[k] ? ['-e', `${k}=${process.env[k]}`] : [])),
@@ -192,36 +224,8 @@ const machine = [
 const rows: string[] = [];
 const f = (n: number | undefined) => (n === undefined ? '-' : n.toFixed(1));
 
-if (REMOTE) takeOver();
-for (const tables of LEVELS) {
-  console.log(`\n== ${tables} tables (${tables * 4} players) ==`);
-  if (REMOTE) await startCopy();
-  else await wipe();
-  const server = REMOTE ? null : await startServer();
-  const k6Path = join(outDir, `step-${tables}-k6.json`);
-  let k6Exit: number;
-  let stats: ServerStats;
-  let vm: VmUse | null;
-  try {
-    [k6Exit, vm] = await Promise.all([runK6(tables, k6Path), REMOTE ? watchVm() : null]);
-    stats = await getStats();
-  } finally {
-    if (server) await stopServer(server);
-  }
-  const m = (JSON.parse(readFileSync(k6Path, 'utf8')) as { metrics: Record<string, K6Metric> }).metrics;
-  const count = (name: string) => m[name]?.count ?? 0;
-  const pass = k6Exit === 0 && stats.p99 <= P99_BAR_MS;
-  writeFileSync(join(outDir, `step-${tables}.json`), JSON.stringify({ tables, players: tables * 4, seconds: STEP_SECONDS, server: stats, k6Exit, pass, ...(vm && { vm }) }, null, 2));
-  const rtt = m.move_rtt ?? {};
-  rows.push(
-    `| ${tables} | ${tables * 4} | ${stats.moves} | ${(stats.moves / STEP_SECONDS).toFixed(1)} | ${f(stats.p50)} | ${f(stats.p95)} | ${f(stats.p99)} | ${f(stats.max)} ` +
-      `| ${f(rtt.med)} | ${f(rtt['p(95)'])} | ${f(rtt['p(99)'])} | ${count('hands')} | ${count('errors')} | ${count('dropped')} | ${count('stale')} | ${count('retries')} |${vm ? ` ${vm.cpu.toFixed(0)}% | ${vm.steal.toFixed(0)}% | ${vm.minFreeMb} | ${vm.maxSwapMb} |` : ''} ${pass ? 'yes' : 'no'} |`,
-  );
-  console.log(rows.at(-1));
-  if (!pass) break; // past the knee: higher steps only get worse
-}
-
-writeFileSync(
+/** After every step, so a run that breaks off keeps the steps it finished. */
+const writeSummary = () => writeFileSync(
   join(outDir, 'summary.md'),
   [
     `# Load test, ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC`,
@@ -238,4 +242,39 @@ writeFileSync(
     '',
   ].join('\n'),
 );
+
+if (REMOTE) takeOver();
+for (const tables of LEVELS) {
+  console.log(`\n== ${tables} tables (${tables * 4} players) ==`);
+  if (REMOTE) await startCopy();
+  else await wipe();
+  const server = REMOTE ? null : await startServer();
+  const k6Path = join(outDir, `step-${tables}-k6.json`);
+  let k6Exit: number;
+  let stats: ServerStats;
+  let vm: VmUse | null;
+  let overTime: Awaited<ReturnType<typeof pollStats>> | null;
+  let k6StartsAt: number | null;
+  try {
+    k6StartsAt = REMOTE && process.env.PROFILE ? serverAge() : null;
+    [k6Exit, vm, overTime] = await Promise.all([runK6(tables, k6Path), REMOTE ? watchVm() : null, process.env.PROFILE ? pollStats() : null]);
+    stats = await getStats();
+    if (REMOTE && process.env.PROFILE) fetchProfile(tables);
+  } finally {
+    if (server) await stopServer(server);
+  }
+  const m = (JSON.parse(readFileSync(k6Path, 'utf8')) as { metrics: Record<string, K6Metric> }).metrics;
+  const count = (name: string) => m[name]?.count ?? 0;
+  const pass = k6Exit === 0 && stats.p99 <= P99_BAR_MS;
+  writeFileSync(join(outDir, `step-${tables}.json`), JSON.stringify({ tables, players: tables * 4, seconds: STEP_SECONDS, server: stats, k6Exit, pass, ...(vm && { vm }), ...(overTime && { k6StartsAt, overTime }) }, null, 2));
+  const rtt = m.move_rtt ?? {};
+  rows.push(
+    `| ${tables} | ${tables * 4} | ${stats.moves} | ${(stats.moves / STEP_SECONDS).toFixed(1)} | ${f(stats.p50)} | ${f(stats.p95)} | ${f(stats.p99)} | ${f(stats.max)} ` +
+      `| ${f(rtt.med)} | ${f(rtt['p(95)'])} | ${f(rtt['p(99)'])} | ${count('hands')} | ${count('errors')} | ${count('dropped')} | ${count('stale')} | ${count('retries')} |${vm ? ` ${vm.cpu.toFixed(0)}% | ${vm.steal.toFixed(0)}% | ${vm.minFreeMb} | ${vm.maxSwapMb} |` : ''} ${pass ? 'yes' : 'no'} |`,
+  );
+  console.log(rows.at(-1));
+  writeSummary();
+  if (!pass) break; // past the knee: higher steps only get worse
+}
+
 console.log(`\nresults: ${outDir}`);

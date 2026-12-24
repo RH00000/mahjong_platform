@@ -1,14 +1,15 @@
 /**
  * Phase 7: where a server CPU profile spent its time.
- *   node loadtest/profile-summary.mjs loadtest/results/<run>/<file>.cpuprofile
+ *   node loadtest/profile-summary.mjs loadtest/results/<run>/<file>.cpuprofile [from] [to]
+ * from, to: only this part, in seconds since the server started.
  * Make one with `PROFILE=1 LEVELS=800 pnpm loadtest`. Prints self time by group (idle, engine,
  * server, socket writes, ...) and the 25 most expensive functions, as a share of the whole run.
  */
 import { readFileSync } from 'node:fs';
 
-const file = process.argv[2];
+const [file, from = 0, to = Infinity] = process.argv.slice(2).map((a, i) => (i ? Number(a) : a));
 if (!file) {
-  console.log('usage: node loadtest/profile-summary.mjs <file.cpuprofile>');
+  console.log('usage: node loadtest/profile-summary.mjs <file.cpuprofile> [from] [to]');
   process.exit(1);
 }
 const p = JSON.parse(readFileSync(file, 'utf8'));
@@ -16,7 +17,17 @@ const byId = new Map(p.nodes.map((n) => [n.id, n]));
 
 // Self time per node: each sample is the function on top of the stack, for the time until the next sample.
 const nodeUs = new Map();
-p.samples.forEach((id, i) => nodeUs.set(id, (nodeUs.get(id) ?? 0) + (p.timeDeltas[i] ?? 0)));
+/** Samples come about every 1 ms. A long gap between two means the process got no CPU. Only counted when it had work: while idle, nobody waits. */
+const GAP_MS = 20;
+const gaps = [];
+let at = 0;
+p.samples.forEach((id, i) => {
+  at += p.timeDeltas[i] ?? 0; // the time since the sample before
+  const us = p.timeDeltas[i + 1] ?? 0;
+  if (at < from * 1e6 || at > to * 1e6) return;
+  nodeUs.set(id, (nodeUs.get(id) ?? 0) + us);
+  if (us > GAP_MS * 1000 && byId.get(id).callFrame.functionName !== '(idle)') gaps.push(us / 1000);
+});
 
 const self = new Map();
 let total = 0;
@@ -47,5 +58,6 @@ const pct = (us) => `${((100 * us) / total).toFixed(1).padStart(5)}%`;
 const top = (m, n) => [...m].sort((a, b) => b[1] - a[1]).slice(0, n);
 console.log(`${file}\nprofiled ${(total / 1e6).toFixed(1)} s\n`);
 for (const [g, us] of top(groups, groups.size)) console.log(pct(us), g);
+console.log(`\ngaps over ${GAP_MS} ms with work to do but no CPU: ${gaps.length}, ${(gaps.reduce((a, b) => a + b, 0) / 1000).toFixed(1)} s in all, longest ${Math.max(0, ...gaps).toFixed(0)} ms`);
 console.log('\nmost expensive functions (self time):');
 for (const [k, us] of top(self, 25)) console.log(pct(us), k);

@@ -1,0 +1,79 @@
+{
+    "metrics": {
+        "move_rtt": {
+            "p(95)": 61.599999999999454,
+            "p(99)": 159.3199999999997,
+            "max": 678,
+            "count": 4469,
+            "avg": 40.703960617587825,
+            "med": 35
+        },
+        "stale": {
+            "count": 1,
+            "rate": 0.008317169614216545
+        },
+        "data_sent": {
+            "count": 944963,
+            "rate": 7859.41755015891
+        },
+        "dropped": {
+            "count": 0,
+            "rate": 0,
+            "thresholds": {
+                "count==0": false
+            }
+        },
+        "errors": {
+            "count": 0,
+            "rate": 0,
+            "thresholds": {
+                "count==0": false
+            }
+        },
+        "ws_msgs_received": {
+            "count": 23452,
+            "rate": 195.05426179260644
+        },
+        "vus": {
+            "value": 50,
+            "min": 50,
+            "max": 50
+        },
+        "ws_connecting": {
+            "p(99)": 4027.540281,
+            "max": 5332.5737,
+            "count": 200,
+            "avg": 1027.1756169999999,
+            "med": 554.33215,
+            "p(95)": 3998.441805
+        },
+        "vus_max": {
+            "value": 50,
+            "min": 50,
+            "max": 50
+        },
+        "hands": {
+            "count": 50,
+            "rate": 0.41585848071082726
+        },
+        "data_received": {
+            "count": 33877670,
+            "rate": 281766.32752445544
+        },
+        "ws_sessions": {
+            "count": 200,
+            "rate": 1.663433922843309
+        },
+        "ws_msgs_sent": {
+            "count": 5917,
+            "rate": 49.2126926073193
+        }
+    },
+    "root_group": {
+        "name": "",
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e",
+        "groups": {},
+        "checks": {}
+    }
+}
