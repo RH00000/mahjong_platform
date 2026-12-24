@@ -60,6 +60,8 @@ export interface Store {
   get(id: string): Promise<FinishedGame | null>;
   /** Phase 11, for GET /health: one round trip to each. Rejects (or never settles, while reconnecting) when it's down. */
   ping(): { redis: Promise<unknown>; postgres: Promise<unknown> };
+  /** Phase 13: one more visitor. The total is read on the VM only (docs/phase-13.md). */
+  visit(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -83,7 +85,8 @@ CREATE TABLE IF NOT EXISTS matches (
   stacks jsonb NOT NULL,
   rules_version int NOT NULL,
   finished_at timestamptz NOT NULL DEFAULT now()
-)`;
+);
+CREATE TABLE IF NOT EXISTS visits (id int PRIMARY KEY CHECK (id = 1), total bigint NOT NULL)`;
 
 const key = (code: string) => `room:${code}`;
 const actionsKey = (code: string) => `room:${code}:actions`;
@@ -163,6 +166,9 @@ export const openStore = async (urls: { databaseUrl: string; redisUrl: string },
     },
     ping() {
       return { redis: redis.ping(), postgres: db.query('SELECT 1') };
+    },
+    async visit() {
+      await db.query('INSERT INTO visits (id, total) VALUES (1, 1) ON CONFLICT (id) DO UPDATE SET total = visits.total + 1');
     },
     async close() {
       redis.disconnect();

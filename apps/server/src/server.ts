@@ -27,6 +27,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
  * Phase 7: GET /stats, the move latency of every player move since the server started, in ms.
  * Phase 11: GET /health for the host. 200 whenever the process answers: restarting it can't fix a database,
  * so the databases are only reported in the body.
+ * Phase 13: POST /visits adds one visitor. Nothing here gives the total back: it's private.
  */
 const serveHttp = async (req: IncomingMessage, res: ServerResponse, store: Store | null, rooms: RoomManager, pingTimeoutMs: number): Promise<void> => {
   const send = (status: number, body: unknown) => {
@@ -46,6 +47,10 @@ const serveHttp = async (req: IncomingMessage, res: ServerResponse, store: Store
       const { redis, postgres } = store.ping();
       const [r, p] = await Promise.all([redis, postgres].map((p) => upOrDown(p, pingTimeoutMs)));
       return send(200, { ok: true, redis: r, postgres: p });
+    }
+    if (req.method === 'POST' && path === '/visits' && store) {
+      await store.visit();
+      return send(200, { ok: true });
     }
     if (req.method !== 'GET' || !store) return send(404, { error: 'not found' });
     if (path === '/games') return send(200, await store.list());

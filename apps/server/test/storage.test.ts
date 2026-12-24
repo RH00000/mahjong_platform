@@ -27,7 +27,7 @@ beforeEach(async () => {
   store = await openStore({ databaseUrl: DB, redisUrl: REDIS }); // fails with "Is Docker running?" if not
   const db = new pg.Client({ connectionString: DB });
   await db.connect();
-  await db.query('TRUNCATE games, matches');
+  await db.query('TRUNCATE games, matches, visits');
   await db.end();
   const r = new Redis(REDIS);
   await r.flushdb();
@@ -431,6 +431,47 @@ describe('GET /health', () => {
     const s2 = await boot(() => 'health', {}, lost);
     await lost.close(); // both connections gone: every ping now fails
     expect(await get(s2.port, '/health')).toMatchObject({ status: 200, body: { ok: true, redis: 'down', postgres: 'down' } });
+  });
+});
+
+describe('visitors', () => {
+  const total = async () => {
+    const db = new pg.Client({ connectionString: DB });
+    await db.connect();
+    const r = await db.query<{ total: string }>('SELECT total FROM visits');
+    await db.end();
+    return r.rows.map((x) => Number(x.total));
+  };
+
+  it('each POST /visits adds one, also at the same moment, and a restarted server keeps counting', async () => {
+    const s1 = await boot(() => 'visits');
+    expect(await total()).toEqual([]);
+    const posts = await Promise.all(Array.from({ length: 10 }, () => get(s1.port, '/visits', 'POST')));
+    for (const p of posts) expect(p).toMatchObject({ status: 200, cors: '*' });
+    expect(await total()).toEqual([10]);
+
+    await s1.close();
+    servers = servers.filter((x) => x !== s1);
+    const fresh = await openStore({ databaseUrl: DB, redisUrl: REDIS }); // a new process opens its own store, which runs the schema again
+    const s2 = await boot(() => 'visits', {}, fresh);
+    await get(s2.port, '/visits', 'POST');
+    await fresh.close();
+    expect(await total()).toEqual([11]);
+  });
+
+  it('nothing public gives the total back', async () => {
+    const s = await boot(() => 'visits');
+    const posted = await get(s.port, '/visits', 'POST');
+    expect(posted.body).toEqual({ ok: true });
+    expect(await get(s.port, '/visits')).toMatchObject({ status: 404, body: { error: 'not found' } });
+  });
+
+  it('a visit the database could not save is a 500, so the page tries again next time', async () => {
+    const lost = await openStore({ databaseUrl: DB, redisUrl: REDIS });
+    const s = await boot(() => 'visits', {}, lost);
+    await lost.close();
+    expect((await get(s.port, '/visits', 'POST')).status).toBe(500);
+    expect(await total()).toEqual([]);
   });
 });
 

@@ -150,6 +150,7 @@ describe('over the network', () => {
         list: async () => [],
         get: async () => null,
         ping: () => ({ redis: Promise.resolve(), postgres: Promise.resolve() }),
+        visit: async () => {},
         close: async () => {},
       };
       server = await startServer({ port: 0, newSeed: () => seed, store });
