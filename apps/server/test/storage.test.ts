@@ -366,8 +366,8 @@ describe('restarting the server, two humans in different seats', () => {
     await s1.close();
     servers = servers.filter((x) => x !== s1);
 
-    // Slow bots on the new server: the first one back must not get the other's seat played before they return.
-    const s2 = await boot(() => 'unused', { botMs: 60_000 });
+    // Bots answer at once here, so the first one back would get the other's seat played if it went to the bot.
+    const s2 = await boot(() => 'unused');
     await spin();
     expect((await store.live())[0]!.actions, `seed ${seed}`).toEqual(log);
 
@@ -381,6 +381,7 @@ describe('restarting the server, two humans in different seats', () => {
       expect(first.view.seat, `seed ${seed}`).toBe(i);
       expect(first.seq, `seed ${seed}`).toBe(at.seq);
       expect(first.view, `seed ${seed}`).toEqual(before[i]!.view);
+      if (first.view.legal.length) expect(first.timeLeftMs, `seed ${seed}: seat ${i}`).toBeGreaterThan((first.view.phase.kind === 'turn' ? 20_000 : 8_000) - 1000);
     }
   });
 });

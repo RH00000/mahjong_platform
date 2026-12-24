@@ -1,9 +1,11 @@
-import { chooseAction, dealHand, nextSeat, startMatch, type Action, type GameState, type PhaseView, type Seat } from '@mahjong/engine';
+import { chooseAction, dealHand, legalActions, nextSeat, startMatch, viewFor, type Action, type GameState, type PhaseView, type Seat } from '@mahjong/engine';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { log } from '../src/log.js';
 import type { ClientAction, ServerMsg } from '../src/protocol.js';
+import { step } from '../src/replay.js';
 import { DEFAULT_TIMINGS, Room, type Conn } from '../src/room.js';
 import { RoomManager } from '../src/rooms.js';
+import type { Store } from '../src/store.js';
 import { build, J258, J369 } from '../../../packages/engine/test/game-helpers.js';
 
 type StateMsg = Extract<ServerMsg, { type: 'state' }>;
@@ -567,6 +569,90 @@ describe('disconnect and resume', () => {
     room.resume('nope', c);
     await settle(room);
     expect(c.errors()).toEqual(['unknown token']);
+  });
+});
+
+describe('after a restart', () => {
+  /** A room of 4 humans rebuilt `n` moves into its first hand, nobody back yet. Null if the hand ended before that. */
+  const restored = (seed: string, n: number) => {
+    let state = dealHand(startMatch(seed));
+    const actions: Action[] = [];
+    for (; n > 0 && state.phase.kind !== 'over'; n--) {
+      const a = chooseAction(viewFor(state, legalActions(state)[0]!.seat));
+      const s = step(state, a);
+      if (!s.ok) throw new Error(s.reason);
+      state = s.state;
+      actions.push(a);
+    }
+    if (state.phase.kind === 'over') return null;
+    const store = { append: async () => {}, finish: async () => {} } as unknown as Store;
+    const room = new Room('TEST1', T, { onJoin: () => {}, onClose: () => {}, onMove: () => {}, log }, seed, store);
+    room.restore({ code: 'TEST1', id: 'id', seed, seats: [0, 1, 2, 3].map((i) => ({ name: `p${i}`, token: `t${i}` })), actions });
+    const deciding = [...new Set(legalActions(state).map((a) => a.seat))];
+    return { room, deciding, turn: state.phase.kind === 'turn', full: state.phase.kind === 'turn' ? 20_000 : 8_000 };
+  };
+  const back = async (room: Room, seat: Seat) => {
+    const c = new FakeConn();
+    room.resume(`t${seat}`, c);
+    await settle(room);
+    return c;
+  };
+
+  it('a player not back yet keeps the full clock (20 s turn, 8 s window); the bot steps in only when it runs out, and only waits once', async () => {
+    const seen = { turn: 0, window: 0, once: 0 };
+    for (let i = 0; i < 60; i++) {
+      const why = `seed gr${i}`;
+      const r = restored(`gr${i}`, i);
+      const first = r && ([0, 1, 2, 3] as Seat[]).find((s) => !r.deciding.includes(s));
+      if (!r || first == null) continue;
+      const { room, deciding, turn, full } = r;
+      const f = await back(room, first);
+      const seq = f.last()!.seq;
+      await settle(room, full - 1);
+      expect(f.last()!.seq, `${why}: played before the clock ran out`).toBe(seq);
+      seen[turn ? 'turn' : 'window']++;
+
+      if (i % 2) {
+        // Back with 1 ms to spare: still theirs to play.
+        const d = await back(room, deciding[0]!);
+        expect(d.last(), why).toMatchObject({ seq, timeLeftMs: 1 });
+        room.act(d, seq, noSeat(chooseAction(d.last()!.view)));
+        await settle(room);
+        expect(d.errors(), why).toEqual([]);
+      } else {
+        await settle(room, 1);
+        expect(f.last()!.seq, `${why}: the bot didn't step in`).toBeGreaterThan(seq);
+        // Later in the hand, a seat that ran out once is an ordinary dropped seat: the bot's own pace.
+        for (let k = 0; k < 40; k++) {
+          const s = f.last()!;
+          const ph = s.view.phase;
+          if (ph.kind === 'over') break;
+          if (ph.kind === 'turn' && deciding.includes(ph.seat)) {
+            await settle(room, T.botMs);
+            expect(f.last()!.seq, `${why}: waited for the same seat again`).toBeGreaterThan(s.seq);
+            seen.once++;
+            break;
+          }
+          if (s.view.legal.length) room.act(f, s.seq, noSeat(chooseAction(s.view)));
+          await settle(room, s.view.legal.length ? 0 : 20_000);
+        }
+      }
+      await room.stop();
+    }
+    expect(seen.turn).toBeGreaterThan(5);
+    expect(seen.window).toBeGreaterThan(0);
+    expect(seen.once).toBeGreaterThan(5);
+  });
+
+  it('a player who came back and then drops goes to the bot right away, as in any match', async () => {
+    const { room, deciding } = restored(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].find(plainStart)!, 0)!;
+    const d = deciding[0]!;
+    const other = await back(room, ((d + 1) % 4) as Seat);
+    const c = await back(room, d);
+    room.disconnect(c);
+    await settle(room, T.botMs);
+    expect(other.last()!.seq).toBe(c.last()!.seq + 1);
+    await room.stop();
   });
 });
 

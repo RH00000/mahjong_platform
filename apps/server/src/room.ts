@@ -96,6 +96,8 @@ export class Room {
   /** Rebuilt after a restart: nobody moves until a player is back, or `pauseTimer` runs out. */
   private paused = false;
   private pauseTimer: Timer | null = null;
+  /** After a restart: players not back yet. They keep a human's clock until they return or it runs out once. */
+  private awaited = new Set<Seat>();
 
   constructor(
     readonly code: string,
@@ -138,6 +140,7 @@ export class Room {
         old.close();
       }
       this.clearLeave(info);
+      this.awaited.delete(this.seats.indexOf(info) as Seat);
       conn.send({ type: 'joined', code: this.code, token });
       if (!this.state) return this.startIfFull();
       if (this.paused) this.unpause(); // clocks first, so the state below carries the time left
@@ -185,8 +188,9 @@ export class Room {
    */
   restore(saved: LiveGame): void {
     this.seats = saved.seats.map((s) => ({ ...s, conn: null }));
-    for (const s of this.seats) {
+    for (const [i, s] of this.seats.entries()) {
       if (!s.token) continue;
+      this.awaited.add(i as Seat);
       this.tokens.add(s.token);
       this.hooks.onJoin(s.token, this);
     }
@@ -334,10 +338,10 @@ export class Room {
     for (const s of deciding) this.schedule(s);
   }
 
-  /** Starts seat `s`'s clock: a human gets the full timer, a bot (or a dropped human) the bot delay. */
+  /** Starts seat `s`'s clock: a human (or one awaited after a restart) gets the full timer, a bot (or a dropped human) the bot delay. */
   private schedule(s: Seat): void {
     this.clearDecision(s);
-    const human = this.seats[s]!.conn !== null;
+    const human = this.seats[s]!.conn !== null || this.awaited.has(s);
     const ms = human
       ? this.state!.phase.kind === 'turn' ? this.timings.turnMs : this.timings.windowMs
       : this.humans().length ? this.timings.botMs : 0; // nobody watching: finish at once
@@ -352,6 +356,7 @@ export class Room {
     if (seq !== this.seq || !this.state) return;
     const v = viewFor(this.state, s);
     if (v.legal.length === 0) return;
+    this.awaited.delete(s); // their clock ran out: from now on an ordinary dropped seat
     const reason = await this.commit(chooseAction(v));
     if (reason) throw new Error(`bot made an illegal move: ${reason}`); // can't happen: it picks from v.legal
   }
@@ -361,6 +366,7 @@ export class Room {
     this.paused = false;
     if (this.pauseTimer) clearTimeout(this.pauseTimer);
     this.pauseTimer = null;
+    if (!this.humans().length) this.awaited.clear(); // nobody came back at all: the bots finish it at once
     if (this.state!.phase.kind !== 'over') return this.newDecisionPoint(); // fresh clocks: time spent down isn't anyone's
     // Restored between hands: the ready-up starts now. Nobody back after the pause: the bots go on.
     this.openReady();

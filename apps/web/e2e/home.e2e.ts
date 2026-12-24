@@ -16,6 +16,7 @@ for (const [where, use] of [['desktop', {}], ['phone upright', phone(390, 664)],
     await expect(askName).toHaveCount(0);
     // On the page, not in the window: a short phone scrolls down to reach Join.
     const places = () => page.evaluate(() => [...document.querySelectorAll('form input, form button')].map((el) => { const r = el.getBoundingClientRect(); return [r.x, r.y + scrollY, r.width, r.height]; }));
+    await page.evaluate(() => document.fonts.ready); // the title wraps differently once its font is in
     const before = await places();
 
     await code.fill('ABCDE');
