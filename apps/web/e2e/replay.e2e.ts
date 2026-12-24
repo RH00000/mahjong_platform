@@ -164,17 +164,21 @@ test.describe('phone', () => {
 
   test('a slim bar steps through the match; More has speed, hand and seat; Exit is in the corner', async ({ page }, info) => {
     await page.emulateMedia({ reducedMotion: 'reduce' }); // for layoutProblems
-    const name = `Slim ${Date.now() % 100000}`;
-    await playBotGame(name);
-    // The match is saved just after its last message, so wait for it to be listed.
-    let id = '';
-    await expect.poll(async () => {
-      const list = (await (await fetch(`http://localhost:${SERVER_PORT}/games`)).json()) as { id: string; players: { name: string }[] }[];
-      return (id = list.find((g) => g.players.some((p) => p.name === name))?.id ?? '');
-    }, 'the match is saved').not.toBe('');
-    const game = (await (await fetch(`http://localhost:${SERVER_PORT}/games/${id}`)).json()) as FinishedMatch;
-    const { hands } = replayMatch(game.seed, game.hands.flat());
-    const L = hands.findIndex((h) => h.frames.length > 40);
+    // About 1 bot match in 20 has no hand this long, so play another then.
+    let id = '', L = -1;
+    let hands: ReturnType<typeof replayMatch>['hands'] = [];
+    for (let n = 0; n < 5 && L < 0; n++) {
+      const name = `Slim ${Date.now() % 100000}`;
+      await playBotGame(name);
+      // The match is saved just after its last message, so wait for it to be listed.
+      await expect.poll(async () => {
+        const list = (await (await fetch(`http://localhost:${SERVER_PORT}/games`)).json()) as { id: string; players: { name: string }[] }[];
+        return (id = list.find((g) => g.players.some((p) => p.name === name))?.id ?? '');
+      }, 'the match is saved').not.toBe('');
+      const game = (await (await fetch(`http://localhost:${SERVER_PORT}/games/${id}`)).json()) as FinishedMatch;
+      hands = replayMatch(game.seed, game.hands.flat()).hands;
+      L = hands.findIndex((h) => h.frames.length > 40);
+    }
     expect(L, 'a hand long enough to fill the ponds').toBeGreaterThanOrEqual(0);
 
     await page.goto(`/?replay=${id}&hand=${L}`);
