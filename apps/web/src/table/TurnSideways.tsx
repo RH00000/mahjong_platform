@@ -5,7 +5,7 @@ import s from './TurnSideways.module.css';
 
 /**
  * Phase 14 (your pick A): covers the table while a phone is upright. CSS shows it, so it's always mounted:
- * its countdown then starts with the claim bar's, not again on each turn of the phone. Remount per decision (key = seq).
+ * its countdown then starts with the claim bar's, not again on each turn of the phone. Remount per decision and per reconnect (key = joins + seq).
  */
 export const TurnSideways = ({ view, timeLeftMs }: { view: PlayerView; timeLeftMs: number | null }) => (
   <section className={s.cover} aria-label="Turn your phone sideways">

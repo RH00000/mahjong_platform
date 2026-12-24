@@ -35,7 +35,7 @@ export interface Timings {
   nextHandMs: number;
 }
 export const DEFAULT_TIMINGS: Timings = {
-  turnMs: 15_000, windowMs: 8_000, botMs: 700, lobbyHoldMs: 30_000, overGraceMs: 60_000, nextHandMs: 20_000,
+  turnMs: 20_000, windowMs: 8_000, botMs: 700, lobbyHoldMs: 30_000, overGraceMs: 60_000, nextHandMs: 20_000,
 };
 
 interface SeatInfo {

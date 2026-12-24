@@ -21,6 +21,8 @@ import s from './Table.module.css';
 interface Props {
   view: PlayerView;
   seq: number;
+  /** Live play only: see ClientState. The hand doesn't use it, so a reconnect keeps the tile I had selected. */
+  joins?: number;
   seats: LobbySeat[];
   timeLeftMs: number | null;
   error: string | null;
@@ -55,7 +57,7 @@ const useStage = () => {
   return phone ? { phone, size: PHONE, k: phoneK, side: (win.w - PHONE.width * phoneK) / 2 } : { phone, size: DESKTOP, k: Math.max(1, desktop), side: 0 };
 };
 
-export const Table = ({ view: v, seq, seats, timeLeftMs, error, act, match, onReady, onLeave, controls }: Props) => {
+export const Table = ({ view: v, seq, joins = 0, seats, timeLeftMs, error, act, match, onReady, onLeave, controls }: Props) => {
   const { phone, size, k, side } = useStage();
   const ph = v.phase;
   const acting: Seat | null = ph.kind === 'turn' ? ph.seat : ph.kind === 'claim' ? ph.from : null;
@@ -123,7 +125,7 @@ export const Table = ({ view: v, seq, seats, timeLeftMs, error, act, match, onRe
 
         <div className={s.actionBar}>
           {/* Nothing here once the hand is over: the end panel has the replay controls, and a copy behind it would stick out. */}
-          {ph.kind !== 'over' && (controls ?? <ClaimBar key={seq} view={v} timeLeftMs={timeLeftMs} note={error} act={act} touch={phone} />)}
+          {ph.kind !== 'over' && (controls ?? <ClaimBar key={`${joins}-${seq}`} view={v} timeLeftMs={timeLeftMs} note={error} act={act} touch={phone} />)}
         </div>
 
         <div className={s.me}>
@@ -139,7 +141,7 @@ export const Table = ({ view: v, seq, seats, timeLeftMs, error, act, match, onRe
           <div className={s.overlay} style={{ '--k': k } as React.CSSProperties}>
             {standings && match?.over && !controls
               ? <Standings you={v.seat} seats={seats} match={match} onRematch={onReady} onLeave={onLeave} phone={phone} />
-              : <EndPanel view={v} seats={seats} match={match} timeLeftMs={timeLeftMs} onReady={onReady} onStandings={() => setStandings(true)} controls={controls} phone={phone} />}
+              : <EndPanel joins={joins} view={v} seats={seats} match={match} timeLeftMs={timeLeftMs} onReady={onReady} onStandings={() => setStandings(true)} controls={controls} phone={phone} />}
           </div>,
           document.body,
         )}
@@ -148,7 +150,7 @@ export const Table = ({ view: v, seq, seats, timeLeftMs, error, act, match, onRe
       {/* Outside the scaled stage: the drawer is pinned to the window, which can be wider than the 16:9 stage. */}
       {/* The replay page (controls) has Exit instead: in its bar, or on a phone here. */}
       <RulesDrawer before={controls ? phone && <Leave onLeave={onLeave} ask={false} label="Exit" /> : <Leave onLeave={onLeave} ask={!(phone && match?.over)} />} />
-      {phone && <TurnSideways key={seq} view={v} timeLeftMs={timeLeftMs} />}
+      {phone && <TurnSideways key={`${joins}-${seq}`} view={v} timeLeftMs={timeLeftMs} />}
     </div>
     </MotionConfig>
   );

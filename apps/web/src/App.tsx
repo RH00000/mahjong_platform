@@ -21,7 +21,7 @@ const Game = () => {
     case 'replaced':
       return <Replaced playHere={g.playHere} />;
     case 'table':
-      return <Table view={st.view!} seq={st.seq!} seats={st.seats} timeLeftMs={st.timeLeftMs} error={st.error} act={g.act}
+      return <Table view={st.view!} seq={st.seq!} joins={st.joins} seats={st.seats} timeLeftMs={st.timeLeftMs} error={st.error} act={g.act}
         match={st.match} onReady={g.ready} onLeave={g.leave} />;
   }
 };

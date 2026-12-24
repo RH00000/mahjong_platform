@@ -42,7 +42,7 @@ export const Countdown = ({ ms }: { ms: number }) => {
   );
 };
 
-/** Remount per decision (key = seq), so the pressed state and the picker reset. */
+/** Remount per decision and per reconnect (key = joins + seq), so the pressed state and the picker reset. */
 export const ClaimBar = ({ view, timeLeftMs, note, act, touch = false }: Props) => {
   const groups = claimGroups(view);
   const [pressed, setPressed] = useState<GroupKind | null>(null);

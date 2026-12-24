@@ -15,6 +15,8 @@ interface Props {
   /** Null for a v1 single-hand replay: no scoring then. */
   match: MatchView | null;
   timeLeftMs: number | null;
+  /** See ClientState: a reconnect restarts the countdown. */
+  joins?: number;
   /** Next hand (between hands). */
   onReady: () => void;
   /** After the last hand: open the final standings. */
@@ -52,7 +54,7 @@ const Item = ({ r }: { r: Reason }) => {
 
 const signed = (n: number) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
 
-export const EndPanel = ({ view: v, seats, match, timeLeftMs, onReady, onStandings, controls, phone = false }: Props) => {
+export const EndPanel = ({ view: v, seats, match, timeLeftMs, joins = 0, onReady, onStandings, controls, phone = false }: Props) => {
   if (v.phase.kind !== 'over') return null;
   const { result, hands } = v.phase;
   const winner = result.winner;
@@ -150,7 +152,7 @@ export const EndPanel = ({ view: v, seats, match, timeLeftMs, onReady, onStandin
                 {next && `Next hand: ${next.banker === v.seat ? 'you bank' : `${nameOf(seats, next.banker)} banks`}, base ${next.base}.`}
               </span>
               {ready && <span className={s.ready}>{readyCount} / {ready.humans.length} ready</span>}
-              {timeLeftMs !== null && <Countdown key={timeLeftMs} ms={timeLeftMs} />}
+              {timeLeftMs !== null && <Countdown key={`${joins}-${timeLeftMs}`} ms={timeLeftMs} />}
               {/* autoFocus: Enter is ready */}
               <button className={s.cta} autoFocus disabled={imReady} onClick={onReady}>{imReady ? 'Waiting for others…' : 'Next hand'}</button>
             </>

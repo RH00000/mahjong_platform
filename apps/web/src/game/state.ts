@@ -17,6 +17,8 @@ export interface ClientState {
   seats: LobbySeat[];
   /** My index in `seats`, from the server (names can repeat, and seats shift when someone leaves). */
   you: number | null;
+  /** Times I've been seated, reconnects included. A new one resets the action bar and the countdowns: a move sent just before the drop may be lost, and a fresh clock can have the same number of ms as the old one. */
+  joins: number;
   /** From the latest `state`; `act` must send it back. */
   seq: number | null;
   view: PlayerView | null;
@@ -43,7 +45,7 @@ export type LocalMsg =
   | { type: 'leave' };
 
 export const initialState = (token: string | null): ClientState => ({
-  conn: 'connecting', pending: null, code: null, token, seats: [], you: null, seq: null, view: null, event: null, match: null, timeLeftMs: null, error: null, replaced: false,
+  conn: 'connecting', pending: null, code: null, token, seats: [], you: null, joins: 0, seq: null, view: null, event: null, match: null, timeLeftMs: null, error: null, replaced: false,
 });
 
 export const reduce = (s: ClientState, m: ServerMsg | LocalMsg): ClientState => {
@@ -64,7 +66,7 @@ export const reduce = (s: ClientState, m: ServerMsg | LocalMsg): ClientState => 
     case 'leave':
       return { ...initialState(null), conn: s.conn };
     case 'joined':
-      return { ...s, pending: null, code: m.code, token: m.token, error: null };
+      return { ...s, pending: null, code: m.code, token: m.token, joins: s.joins + 1, error: null };
     case 'lobby':
       return { ...s, code: m.code, seats: m.seats, you: m.you };
     case 'state':

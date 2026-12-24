@@ -260,7 +260,7 @@ describe('timers and bots', () => {
     expect(resumed).toBe(true);
   });
 
-  it("the bot moves for a human who doesn't answer: 15 s on a turn, 8 s in a window", async () => {
+  it("the bot moves for a human who doesn't answer: 20 s on a turn, 8 s in a window", async () => {
     const seen = { turn: false, claim: false };
     for (let i = 0; i < 20 && !(seen.turn && seen.claim); i++) {
       const seed = `t${i}`;
@@ -273,7 +273,7 @@ describe('timers and bots', () => {
         const kind = s.view.phase.kind;
         if ((kind === 'turn' || kind === 'claim') && !seen[kind]) {
           seen[kind] = true;
-          const ms = kind === 'turn' ? T.turnMs : T.windowMs;
+          const ms = kind === 'turn' ? 20_000 : 8_000; // written out, so a changed clock has to change here too
           await settle(room, ms - 1);
           expect(c.last()!.seq, `seed ${seed}: ${kind} moved early`).toBe(s.seq);
           await settle(room, 1);

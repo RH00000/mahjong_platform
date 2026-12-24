@@ -28,7 +28,7 @@ export const step = async (page: Page) => {
   if (await option.isVisible().catch(() => false)) return void (await tryClick(option));
   const tile = page.getByLabel('Your hand').locator('button[aria-pressed="true"]:not(:disabled)');
   if (!(await tile.isVisible().catch(() => false))) return false;
-  // The server must send my discard back within 2 s. Its bot would play my turn after 15 s, so without this a client whose clicks do nothing still finishes the game.
+  // The server must send my discard back within 2 s. Its bot would play my turn after 20 s, so without this a client whose clicks do nothing still finishes the game.
   const c = mine.get(page)!;
   const before = c.n;
   if (!(await tryClick(tile))) return false;
