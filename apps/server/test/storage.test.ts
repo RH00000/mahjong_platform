@@ -464,6 +464,20 @@ describe('visitors', () => {
     const posted = await get(s.port, '/visits', 'POST');
     expect(posted.body).toEqual({ ok: true });
     expect(await get(s.port, '/visits')).toMatchObject({ status: 404, body: { error: 'not found' } });
+    // Every other public address, whole: an added field would show here.
+    expect((await get(s.port, '/health')).body).toEqual({ ok: true, redis: 'up', postgres: 'up' });
+    expect(Object.keys((await get<object>(s.port, '/stats')).body)).toEqual(['moves', 'p50', 'p95', 'p99', 'max']);
+    expect((await get(s.port, '/games')).body).toEqual([]);
+  });
+
+  it("only our own page's visits count, when the allowed sites are set", async () => {
+    const s = await startServer({ port: 0, store, allowedOrigins: ['https://ours.test'] });
+    servers.push(s);
+    const post = async (origin: string) => (await fetch(`http://localhost:${s.port}/visits`, { method: 'POST', headers: { origin } })).status;
+    expect(await post('https://other.test')).toBe(403);
+    expect(await total()).toEqual([]);
+    expect(await post('https://ours.test')).toBe(200);
+    expect(await total()).toEqual([1]);
   });
 
   it('a visit the database could not save is a 500, so the page tries again next time', async () => {

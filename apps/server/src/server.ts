@@ -29,7 +29,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
  * so the databases are only reported in the body.
  * Phase 13: POST /visits adds one visitor. Nothing here gives the total back: it's private.
  */
-const serveHttp = async (req: IncomingMessage, res: ServerResponse, store: Store | null, rooms: RoomManager, pingTimeoutMs: number): Promise<void> => {
+const serveHttp = async (req: IncomingMessage, res: ServerResponse, store: Store | null, rooms: RoomManager, pingTimeoutMs: number, fromOurPage: (origin?: string) => boolean): Promise<void> => {
   const send = (status: number, body: unknown) => {
     res.writeHead(status, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
     res.end(JSON.stringify(body));
@@ -49,6 +49,7 @@ const serveHttp = async (req: IncomingMessage, res: ServerResponse, store: Store
       return send(200, { ok: true, redis: r, postgres: p });
     }
     if (req.method === 'POST' && path === '/visits' && store) {
+      if (!fromOurPage(req.headers.origin)) return send(403, { error: 'not from this page' });
       await store.visit();
       return send(200, { ok: true });
     }
@@ -131,12 +132,13 @@ export const startServer = async ({
   /** Open sockets per client IP. */
   const conns = new Map<string, number>();
   if (store) rooms.restore(await store.live()); // before listening: a resume can't arrive ahead of its room
-  const http = createServer((req, res) => void serveHttp(req, res, store ?? null, rooms, pingTimeoutMs));
+  const fromOurPage = (origin?: string) => !allowedOrigins || !origin || allowedOrigins.includes(origin);
+  const http = createServer((req, res) => void serveHttp(req, res, store ?? null, rooms, pingTimeoutMs, fromOurPage));
   const wss = new WebSocketServer({
     server: http,
     maxPayload: MAX_MESSAGE_BYTES,
     verifyClient: ({ origin }: { origin?: string }, done: (ok: boolean, status?: number) => void) => {
-      const ok = !allowedOrigins || !origin || allowedOrigins.includes(origin);
+      const ok = fromOurPage(origin);
       if (!ok) log.warn({ origin }, 'origin refused');
       done(ok, 403);
     },

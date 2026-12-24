@@ -24,6 +24,7 @@ services:
       REDIS_URL: redis://redis:6379
       ALLOWED_ORIGINS: https://rh00000.github.io
       TRUST_PROXY: '1' # Caddy is the one proxy in front
+      MAX_ROOMS: '200' # the most tables the phase 13 load test tried on this VM: 0 errors, p99 just over 100 ms
       SENTRY_DSN: ${SENTRY_DSN:-}
     stop_grace_period: 10s # SIGTERM, then 10 s to shut down cleanly before a kill
     depends_on: [postgres, redis]
