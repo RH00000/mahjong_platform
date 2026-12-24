@@ -1,7 +1,8 @@
 /**
  * Phase 7: one k6 virtual user = one table of 4 players, each on its own socket.
  * Every player answers each decision with a random move from `view.legal`, after a random think time.
- * When the hand ends, the 4 sockets close and the VU starts a new table.
+ * Phase 13: after each hand every player presses ready, until the match ends; then the 4 sockets close and the VU starts a new table.
+ * (Leaving after one hand made the server's bots finish every abandoned match at full speed, work no real table causes.)
  *
  * Normally run by `pnpm loadtest` (apps/server/scripts/loadtest.ts), one step at a time. By hand:
  *   k6 run -e TABLES=10 -e DURATION=30s loadtest/table.js
@@ -45,6 +46,7 @@ export default function () {
     let timer = null;
     let sent = null; // { seq, at } of a turn move waiting for its result
     let over = false;
+    let readied = -1; // the last hand this player pressed ready after
     let opened = false;
 
     ws.onopen = () => {
@@ -67,12 +69,17 @@ export default function () {
           moveRtt.add(Date.now() - sent.at);
           sent = null;
         }
+        const handOver = m.view.phase.kind === 'over';
+        if (handOver && readied === m.match.hand) return; // someone else pressed ready: my own is already on its way
         if (timer !== null) clearTimeout(timer); // a newer state replaces the decision we were thinking about
         timer = null;
-        if (m.view.phase.kind === 'over') {
-          over = true;
+        if (handOver) {
+          readied = m.match.hand;
           if (i === 0) hands.add(1);
-          ws.close();
+          if (m.match.over) {
+            over = true;
+            ws.close();
+          } else timer = setTimeout(() => ws.send(JSON.stringify({ type: 'ready' })), think());
           return;
         }
         const legal = m.view.legal;

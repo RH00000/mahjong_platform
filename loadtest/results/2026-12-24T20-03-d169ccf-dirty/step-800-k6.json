@@ -1,0 +1,99 @@
+{
+    "metrics": {
+        "dropped": {
+            "rate": 0,
+            "count": 0,
+            "thresholds": {
+                "count==0": false
+            }
+        },
+        "errors": {
+            "rate": 0,
+            "count": 0,
+            "thresholds": {
+                "count==0": false
+            }
+        },
+        "ws_msgs_sent": {
+            "count": 100545,
+            "rate": 835.5552917102775
+        },
+        "ws_msgs_received": {
+            "count": 398774,
+            "rate": 3313.916414505686
+        },
+        "ws_sessions": {
+            "count": 5321,
+            "rate": 44.218904044859386
+        },
+        "data_sent": {
+            "count": 7257596,
+            "rate": 60312.524172214864
+        },
+        "iteration_duration": {
+            "max": 80174.7455,
+            "count": 2,
+            "avg": 79765.2022,
+            "med": 79765.2022,
+            "p(95)": 80133.79117000001,
+            "p(99)": 80166.554634
+        },
+        "hands": {
+            "count": 808,
+            "rate": 6.714691687323131
+        },
+        "move_rtt": {
+            "p(99)": 62,
+            "max": 160,
+            "count": 76296,
+            "avg": 3.1244232987312572,
+            "med": 2,
+            "p(95)": 4
+        },
+        "vus": {
+            "value": 800,
+            "min": 800,
+            "max": 800
+        },
+        "iterations": {
+            "count": 2,
+            "rate": 0.0166205239785226
+        },
+        "vus_max": {
+            "value": 800,
+            "min": 800,
+            "max": 800
+        },
+        "ws_session_duration": {
+            "avg": 79160.3293375,
+            "med": 79146.75025,
+            "p(95)": 79643.138215,
+            "p(99)": 79678.564123,
+            "max": 79687.4206,
+            "count": 8
+        },
+        "data_received": {
+            "count": 550202959,
+            "rate": 4572330.7365567945
+        },
+        "ws_connecting": {
+            "p(99)": 111.55170000000003,
+            "max": 125.503,
+            "count": 5321,
+            "avg": 42.222705374929454,
+            "med": 40.3909,
+            "p(95)": 97.8902
+        },
+        "retries": {
+            "count": 2113,
+            "rate": 17.55958358330913
+        }
+    },
+    "root_group": {
+        "name": "",
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e",
+        "groups": {},
+        "checks": {}
+    }
+}

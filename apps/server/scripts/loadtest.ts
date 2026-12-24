@@ -6,10 +6,15 @@
  *
  * Env: LEVELS (default 25,50,100,200,400,800), STEP_SECONDS (120), K6 (path to k6, default `k6`),
  * THINK_MIN_MS / THINK_MAX_MS (passed to k6), PROFILE=1 (CPU profile of the server; its numbers aren't quotable).
+ *
+ * Phase 13: REMOTE=https://xmahjong.duckdns.org tests that VM instead, with k6 still here. THE LIVE SITE IS DOWN MEANWHILE:
+ * its containers are stopped (data kept) and a copy, with empty databases of its own and no limits, takes their place.
+ * They're swapped back however this process ends, unless it's killed outright: then run the command it printed at the start.
+ * SSH: the command that reaches the VM, if not the default below.
  */
-import { execSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, execSync, spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { cpus } from 'node:os';
+import { cpus, homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Redis } from 'ioredis';
@@ -20,6 +25,9 @@ const PORT = 3200;
 const LEVELS = (process.env.LEVELS ?? '25,50,100,200,400,800').split(',').map(Number);
 const STEP_SECONDS = Number(process.env.STEP_SECONDS ?? 120);
 const K6 = process.env.K6 ?? 'k6';
+const REMOTE = process.env.REMOTE?.replace(/\/$/, '');
+const HTTP = REMOTE ?? `http://localhost:${PORT}`;
+if (REMOTE && process.env.PROFILE) throw new Error('PROFILE only works on a local server');
 /** Phase 11: every k6 socket comes from this one machine, so the per-IP and room limits would cut the test off. */
 const NO_LIMITS = { MAX_CONNS_PER_IP: '100000', MAX_ROOMS_PER_IP: '100000', MAX_ROOMS: '100000' };
 // Their own databases, so load games never reach the home page's recent games or the dev server's restore.
@@ -42,14 +50,14 @@ const wipe = async () => {
   await admin.end();
   const db = new pg.Client(DATABASE_URL);
   await db.connect();
-  await db.query('DROP TABLE IF EXISTS games'); // the server makes it again at start
+  await db.query('DROP TABLE IF EXISTS games, matches, visits'); // the server makes it again at start
   await db.end();
   const redis = new Redis(REDIS_URL);
   await redis.flushdb();
   redis.disconnect();
 };
 
-const getStats = async (): Promise<ServerStats> => (await fetch(`http://localhost:${PORT}/stats`)).json() as Promise<ServerStats>;
+const getStats = async (): Promise<ServerStats> => (await fetch(`${HTTP}/stats`)).json() as Promise<ServerStats>;
 
 const startServer = async () => {
   // PROFILE=1: the server writes a CPU profile (open it in Chrome DevTools > Performance) next to the results.
@@ -84,11 +92,79 @@ const stopServer = (child: ChildProcess) =>
     child.stdin!.end();
   });
 
-const runK6 =(tables: number, exportPath: string) =>
+// ---- Phase 13: the server on the VM ---------------------------------------------
+
+const [ssh, ...sshArgs] = process.env.SSH?.split(' ') ?? ['ssh', '-i', join(homedir(), '.ssh', 'oracle_mahjong'), '-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=15', 'ubuntu@xmahjong.duckdns.org'];
+const onVm = (cmd: string, input = '') => execFileSync(ssh!, [...sshArgs, cmd], { input, stdio: ['pipe', 'pipe', 'inherit'] }).toString().trim();
+
+/** On top of the VM's own compose.yml, as another project: so other volumes, apart from the TLS certificate's. */
+const COPY_YML = `services:
+  server:
+    environment: { ${Object.entries(NO_LIMITS).map(([k, v]) => `${k}: '${v}'`).join(', ')}, SENTRY_DSN: '' }
+volumes:
+  caddydata: { external: true, name: mahjong_caddydata }
+`;
+const COPY = 'docker compose -p mahjong-load -f compose.yml -f load.yml';
+const RESTORE = `cd ~/mahjong && { ${COPY} down -v; docker compose up -d; }`;
+
+/** Checks first, then takes the live site down. From then on, any exit of this process brings it back. */
+const takeOver = () => {
+  const live = onVm('cd ~/mahjong && docker compose exec -T redis redis-cli --scan --pattern "room:*"');
+  if (live) throw new Error(`a match is being played on the live site, try later:\n${live}`);
+  onVm('cat > ~/mahjong/load.yml', COPY_YML);
+  onVm(`cd ~/mahjong && ${COPY} config -q`);
+  console.log(`If this process gets killed, bring the live site back with:\n  ${[ssh, ...sshArgs].join(' ')} '${RESTORE}'\n`);
+  process.on('exit', () => {
+    console.log('\nbringing the live site back');
+    try {
+      onVm(RESTORE);
+      console.log(execFileSync('curl', ['-fsS', '--retry', '30', '--retry-delay', '2', '--retry-all-errors', `${REMOTE}/health`]).toString());
+    } catch (e) {
+      console.error(`THE LIVE SITE MAY STILL BE DOWN (${(e as Error).message}). Run the command printed at the start.`);
+      process.exitCode = 1;
+    }
+  });
+  for (const sig of ['SIGINT', 'SIGTERM'] as const) process.once(sig, () => process.exit(130));
+  onVm('cd ~/mahjong && docker compose stop');
+};
+
+/** A fresh copy: new containers, empty databases. */
+const startCopy = async () => {
+  onVm(`cd ~/mahjong && ${COPY} down -v && ${COPY} up -d`);
+  for (let i = 0; i < 60; i++) {
+    const h = await fetch(`${HTTP}/health`).then((r) => r.json() as Promise<{ redis?: string; postgres?: string }>).catch(() => null);
+    if (h?.redis === 'up' && h.postgres === 'up') return;
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+  throw new Error('the copy did not start in 2 min');
+};
+
+const SAMPLE_SECONDS = 5;
+interface VmUse { cpu: number; steal: number; minFreeMb: number; maxSwapMb: number; samples: Record<string, number>[] }
+/** The VM's CPU and memory during a step, from vmstat. Its first line is an average since boot, so it's left out. */
+const watchVm = (): Promise<VmUse> =>
+  new Promise((resolve, reject) => {
+    const child = spawn(ssh!, [...sshArgs, `vmstat -n -S M ${SAMPLE_SECONDS} ${Math.floor(STEP_SECONDS / SAMPLE_SECONDS) + 1}`], { stdio: ['ignore', 'pipe', 'inherit'] });
+    let out = '';
+    child.stdout.on('data', (d: Buffer) => (out += d));
+    child.on('error', reject);
+    child.on('close', () => {
+      const [, head, , ...lines] = out.trim().split('\n').map((l) => l.trim().split(/\s+/));
+      const samples = lines.map((l) => Object.fromEntries(head!.map((k, i) => [k, Number(l[i])])));
+      if (!samples.length) return reject(new Error(`no vmstat samples:\n${out}`));
+      const avg = (k: string) => samples.reduce((n, s) => n + s[k]!, 0) / samples.length;
+      resolve({
+        cpu: 100 - avg('id') - avg('wa') - avg('st'), steal: avg('st'), samples,
+        minFreeMb: Math.min(...samples.map((s) => s.free! + s.buff! + s.cache!)), maxSwapMb: Math.max(...samples.map((s) => s.swpd!)),
+      });
+    });
+  });
+
+const runK6 = (tables: number, exportPath: string) =>
   new Promise<number>((resolve, reject) => {
     const k6 = spawn(
       K6,
-      ['run', '--quiet', '-e', `TABLES=${tables}`, '-e', `DURATION=${STEP_SECONDS}s`, '-e', `WS_URL=ws://localhost:${PORT}`,
+      ['run', '--quiet', '-e', `TABLES=${tables}`, '-e', `DURATION=${STEP_SECONDS}s`, '-e', `WS_URL=${HTTP.replace(/^http/, 'ws')}`,
         ...['THINK_MIN_MS', 'THINK_MAX_MS'].flatMap((k) => (process.env[k] ? ['-e', `${k}=${process.env[k]}`] : [])),
         '--summary-export', exportPath, 'loadtest/table.js'],
       { cwd: root, stdio: 'inherit' },
@@ -97,41 +173,49 @@ const runK6 =(tables: number, exportPath: string) =>
     k6.on('exit', (code) => resolve(code ?? 1));
   });
 
+// A deploy would fight the copy for the ports.
+if (REMOTE && !process.env.SSH && sh('gh run list --workflow ci.yml --limit 5 --json status --jq "[.[] | select(.status != \\"completed\\")] | length"') !== '0') throw new Error('a deploy is running, try later');
+
 const dirty = sh('git status --porcelain') ? '-dirty' : '';
 const hash = sh('git rev-parse --short HEAD');
-const outDir = join(root, 'loadtest', 'results', `${new Date().toISOString().slice(0, 16).replace(/:/g, '-')}-${hash}${dirty}`);
+const outDir = join(root, 'loadtest', 'results', `${new Date().toISOString().slice(0, 16).replace(/:/g, '-')}-${hash}${dirty}${REMOTE ? '-remote' : ''}`);
 mkdirSync(outDir, { recursive: true });
 const machine = [
   `- Commit: ${hash}${dirty ? ' + uncommitted changes' : ''}`,
-  `- CPU: ${cpus()[0]!.model.trim()}`,
-  `- Node: ${process.version}`,
+  ...(REMOTE ? [
+    `- Server: ${REMOTE}, ${onVm(`echo "$(nproc) CPUs ($(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | xargs)), $(free -m | awk '/Mem/ {print $2}') MB of memory, image $(grep IMAGE_TAG ~/mahjong/.env | cut -d= -f2)"`)}`,
+    `- k6 on another machine: ${cpus()[0]!.model.trim()}, over a home internet connection (it's in the client times, not the server's)`,
+  ] : [`- CPU: ${cpus()[0]!.model.trim()}`, `- Node: ${process.version}`]),
   `- ${sh(`"${K6}" version`).split(' (')[0]}`,
-  `- Each step: ${STEP_SECONDS} s, think time ${process.env.THINK_MIN_MS ?? 500}-${process.env.THINK_MAX_MS ?? 1500} ms, a fresh server, k6 on the same machine${process.env.PROFILE ? '. **Profiled run: the profiler slows the server, so these numbers are not quotable.**' : ''}`,
+  `- Each step: ${STEP_SECONDS} s, think time ${process.env.THINK_MIN_MS ?? 500}-${process.env.THINK_MAX_MS ?? 1500} ms, a fresh server${REMOTE ? '' : ', k6 on the same machine'}${process.env.PROFILE ? '. **Profiled run: the profiler slows the server, so these numbers are not quotable.**' : ''}`,
 ];
 const rows: string[] = [];
 const f = (n: number | undefined) => (n === undefined ? '-' : n.toFixed(1));
 
+if (REMOTE) takeOver();
 for (const tables of LEVELS) {
   console.log(`\n== ${tables} tables (${tables * 4} players) ==`);
-  await wipe();
-  const server = await startServer();
+  if (REMOTE) await startCopy();
+  else await wipe();
+  const server = REMOTE ? null : await startServer();
   const k6Path = join(outDir, `step-${tables}-k6.json`);
   let k6Exit: number;
   let stats: ServerStats;
+  let vm: VmUse | null;
   try {
-    k6Exit = await runK6(tables, k6Path);
+    [k6Exit, vm] = await Promise.all([runK6(tables, k6Path), REMOTE ? watchVm() : null]);
     stats = await getStats();
   } finally {
-    await stopServer(server);
+    if (server) await stopServer(server);
   }
   const m = (JSON.parse(readFileSync(k6Path, 'utf8')) as { metrics: Record<string, K6Metric> }).metrics;
   const count = (name: string) => m[name]?.count ?? 0;
   const pass = k6Exit === 0 && stats.p99 <= P99_BAR_MS;
-  writeFileSync(join(outDir, `step-${tables}.json`), JSON.stringify({ tables, players: tables * 4, seconds: STEP_SECONDS, server: stats, k6Exit, pass }, null, 2));
+  writeFileSync(join(outDir, `step-${tables}.json`), JSON.stringify({ tables, players: tables * 4, seconds: STEP_SECONDS, server: stats, k6Exit, pass, ...(vm && { vm }) }, null, 2));
   const rtt = m.move_rtt ?? {};
   rows.push(
     `| ${tables} | ${tables * 4} | ${stats.moves} | ${(stats.moves / STEP_SECONDS).toFixed(1)} | ${f(stats.p50)} | ${f(stats.p95)} | ${f(stats.p99)} | ${f(stats.max)} ` +
-      `| ${f(rtt.med)} | ${f(rtt['p(95)'])} | ${f(rtt['p(99)'])} | ${count('hands')} | ${count('errors')} | ${count('dropped')} | ${count('stale')} | ${count('retries')} | ${pass ? 'yes' : 'no'} |`,
+      `| ${f(rtt.med)} | ${f(rtt['p(95)'])} | ${f(rtt['p(99)'])} | ${count('hands')} | ${count('errors')} | ${count('dropped')} | ${count('stale')} | ${count('retries')} |${vm ? ` ${vm.cpu.toFixed(0)}% | ${vm.steal.toFixed(0)}% | ${vm.minFreeMb} | ${vm.maxSwapMb} |` : ''} ${pass ? 'yes' : 'no'} |`,
   );
   console.log(rows.at(-1));
   if (!pass) break; // past the knee: higher steps only get worse
@@ -147,8 +231,9 @@ writeFileSync(
     '',
     'Server = queued → all 4 views sent (GET /stats). Client RTT = k6 send → next state, turn moves only. Times in ms.',
     '',
-    '| tables | players | moves | moves/s | server p50 | p95 | p99 | max | client RTT p50 | p95 | p99 | hands | errors | dropped | stale | retries | pass |',
-    '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|',
+    ...(REMOTE ? ['CPU = busy, average. Steal = CPU time the host gave to other VMs, average. Memory free (caches included) and swap used are the worst moment, in MB.', ''] : []),
+    `| tables | players | moves | moves/s | server p50 | p95 | p99 | max | client RTT p50 | p95 | p99 | hands | errors | dropped | stale | retries |${REMOTE ? ' CPU | steal | memory free | swap |' : ''} pass |`,
+    `|${'---|'.repeat(REMOTE ? 21 : 17)}`,
     ...rows,
     '',
   ].join('\n'),
