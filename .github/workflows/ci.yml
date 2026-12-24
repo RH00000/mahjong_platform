@@ -119,3 +119,19 @@ jobs:
           # The tag goes in .env, so a later plain `docker compose up -d` on the VM keeps this version.
           ssh -i ~/.ssh/deploy "$to" "cd mahjong && sed -i '/^IMAGE_TAG=/d' .env && echo IMAGE_TAG=$GITHUB_SHA >> .env \
             && docker compose pull && docker compose up -d && docker image prune -af --filter until=168h"
+      # `up -d` succeeds once the container starts, even if the server then crashes. /health is 200 with a database down, so read the body.
+      - name: Check the new server is up
+        if: env.DEPLOY_HOST != ''
+        env:
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          SERVER_URL: ${{ vars.SERVER_URL }}
+        run: |
+          for i in $(seq 30); do
+            body=$(curl -s -m 5 "${SERVER_URL/#ws/http}/health" || true)
+            [[ $body == *'"redis":"up"'* && $body == *'"postgres":"up"'* ]] && up=1 && break
+            sleep 2
+          done
+          [ -n "$up" ] || { echo "The server isn't healthy. Last answer: ${body:-none}"; exit 1; }
+          image=$(ssh -i ~/.ssh/deploy "$DEPLOY_USER@$DEPLOY_HOST" "cd mahjong && docker compose ps server --format '{{.Image}}'")
+          [ "$image" = "$IMAGE:$GITHUB_SHA" ] || { echo "Running $image, not this commit"; exit 1; }
+          echo "Up on $image: $body"

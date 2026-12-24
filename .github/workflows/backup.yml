@@ -22,6 +22,7 @@ jobs:
           DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
           BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
         run: |
+          set -o pipefail # otherwise a failed dump still passes: only gpg's result would count
           [ -n "$BACKUP_PASSPHRASE" ] || { echo "BACKUP_PASSPHRASE is not set"; exit 1; }
           mkdir -p ~/.ssh
           echo "$DEPLOY_KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
@@ -30,6 +31,9 @@ jobs:
           ssh -i ~/.ssh/deploy "$DEPLOY_USER@$DEPLOY_HOST" "cd mahjong && docker compose exec -T postgres pg_dump -U mahjong -Fc mahjong" \
             | gpg --batch --pinentry-mode loopback --passphrase-fd 3 --symmetric --cipher-algo AES256 -o mahjong.dump.gpg 3<<< "$BACKUP_PASSPHRASE"
           ls -l mahjong.dump.gpg
+          # Read the whole dump back (to nowhere), so an empty or cut-off one fails here and not on the day it's needed.
+          gpg --batch --pinentry-mode loopback --passphrase-fd 3 -d mahjong.dump.gpg 3<<< "$BACKUP_PASSPHRASE" \
+            | docker run --rm -i postgres:17 pg_restore -f /dev/null
       - uses: actions/upload-artifact@v4
         if: env.DEPLOY_HOST != ''
         with: { name: 'postgres-${{ github.run_id }}', path: mahjong.dump.gpg, retention-days: 90, if-no-files-found: error }
