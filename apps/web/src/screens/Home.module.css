@@ -10,6 +10,8 @@
 
 .form { position: absolute; left: 80px; bottom: 80px; width: 380px; display: grid; gap: 12px; }
 .form label { color: var(--cream-muted); font-size: 15px; }
+/* The hint shares the label's line, so nothing moves when it appears and a phone's keyboard can't cover it. */
+.labelRow { display: flex; justify-content: space-between; font-size: 15px; }
 .form input {
   font: var(--weight-ui) 18px var(--font-ui);
   color: #1d1a16;
@@ -30,7 +32,7 @@
 .form button:disabled { background: rgb(0 0 0 / 0.18); color: var(--cream-muted); box-shadow: none; cursor: default; }
 .create { background: var(--primary); color: var(--cream); box-shadow: 0 4px 0 #a8321b; }
 .joinRow { display: flex; gap: 12px; }
-.joinRow input { width: 150px; font: 400 22px var(--font-display); letter-spacing: 0.2em; }
+.joinRow input { width: 150px; font: 400 22px var(--font-display); letter-spacing: 0.2em; scroll-margin-bottom: 48px; /* going to this box also shows the message under it, on a short phone too */ }
 .joinRow input::placeholder { color: #1d1a1655; }
 .join { background: transparent; color: var(--cream); box-shadow: inset 0 0 0 2px var(--cream); }
 .status { min-height: 1.4em; margin: 0; color: var(--cream); }

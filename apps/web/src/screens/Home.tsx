@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { GameSummary } from '@mahjong/server/src/store';
 import { HTTP_URL } from '../config';
 import { Tile } from '../tiles/Tile';
@@ -49,10 +49,25 @@ export const Home = ({ ready, busy, error, create, join }: Props) => {
   const [code, setCode] = useState('');
   const n = name.trim();
   const remember = () => localStorage.setItem(NAME_KEY, n);
-  const can = ready && !busy && n.length > 0;
+  const can = ready && !busy;
+  // The buttons work with an empty box too: they go to it and say what's missing. Greyed out, they looked broken.
+  const [missing, setMissing] = useState<'name' | 'code' | null>(null);
+  const nameBox = useRef<HTMLInputElement>(null);
+  const codeBox = useRef<HTMLInputElement>(null);
+  const ask = (what: 'name' | 'code') => {
+    setMissing(what);
+    (what === 'name' ? nameBox : codeBox).current?.focus();
+  };
+  const onCreate = () => {
+    if (!n) return ask('name');
+    remember();
+    create(n);
+  };
   const onJoin = (e: FormEvent) => {
     e.preventDefault();
-    if (!can || code.length !== 5) return;
+    if (!can) return;
+    if (!n) return ask('name');
+    if (code.length !== 5) return ask('code');
     remember();
     join(code, n);
   };
@@ -72,18 +87,21 @@ export const Home = ({ ready, busy, error, create, join }: Props) => {
       </div>
 
       <form className={s.form} onSubmit={onJoin}>
-        <label htmlFor="name">Your name</label>
-        <input id="name" value={name} maxLength={NAME_MAX} autoComplete="nickname" onChange={(e) => setName(e.target.value)} />
-        <button type="button" className={s.create} disabled={!can} onClick={() => (remember(), create(n))}>
+        <div className={s.labelRow}>
+          <label htmlFor="name">Your name</label>
+          <span id="name-hint" role="status">{missing === 'name' && 'Enter your name first'}</span>
+        </div>
+        <input id="name" ref={nameBox} value={name} maxLength={NAME_MAX} autoComplete="nickname" aria-describedby="name-hint" onChange={(e) => (setName(e.target.value), setMissing(null))} />
+        <button type="button" className={s.create} disabled={!can} onClick={onCreate}>
           Create room
         </button>
         <div className={s.joinRow}>
-          <input id="code" aria-label="Room code" placeholder="CODE" value={code}
+          <input id="code" ref={codeBox} aria-label="Room code" aria-describedby="form-status" placeholder="CODE" value={code}
             // No maxLength: the browser would cut a paste like "  2v 4l5" before the spaces are stripped.
-            onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5))} />
-          <button type="submit" className={s.join} disabled={!can || code.length !== 5}>Join</button>
+            onChange={(e) => (setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5)), setMissing(null))} />
+          <button type="submit" className={s.join} disabled={!can}>Join</button>
         </div>
-        <p className={s.status} role="status">{!ready ? 'Connecting to the server…' : error}</p>
+        <p id="form-status" className={s.status} role="status">{!ready ? 'Connecting to the server…' : missing === 'code' ? 'Enter the 5-character room code' : error}</p>
       </form>
 
       <Recent />
