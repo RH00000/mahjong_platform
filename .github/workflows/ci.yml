@@ -64,17 +64,17 @@ jobs:
       - uses: actions/deploy-pages@v4
         id: deploy
 
-  # The game server: an Arm image (the VM is Arm) to GHCR, then the VM pulls it and restarts.
-  # Until the DEPLOY_* secrets exist (no VM yet), the image is still built and pushed, and the deploy step skips itself.
-  server:
+  # The game server's image, for both kinds of VM (Arm, and AMD until there is one), each built on its own kind of machine.
+  image:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [test, e2e]
-    runs-on: ubuntu-24.04-arm
+    strategy:
+      matrix:
+        include:
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+          - { arch: amd64, runner: ubuntu-24.04 }
+    runs-on: ${{ matrix.runner }}
     permissions: { contents: read, packages: write }
-    concurrency: { group: server, cancel-in-progress: false }
-    env:
-      IMAGE: ghcr.io/rh00000/mahjong-server
-      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
     steps:
       - uses: actions/checkout@v4
       - uses: docker/login-action@v3
@@ -86,7 +86,23 @@ jobs:
           context: .
           file: apps/server/Dockerfile
           push: true
-          tags: '${{ env.IMAGE }}:${{ github.sha }},${{ env.IMAGE }}:latest'
+          tags: 'ghcr.io/rh00000/mahjong-server:${{ github.sha }}-${{ matrix.arch }}'
+
+  # Joins the two images under one tag (Docker picks the right one on pull), then the VM pulls it and restarts.
+  # Until the DEPLOY_* secrets exist (no VM yet), the image is still pushed, and the deploy step skips itself.
+  server:
+    needs: image
+    runs-on: ubuntu-24.04
+    permissions: { contents: read, packages: write }
+    concurrency: { group: server, cancel-in-progress: false }
+    env:
+      IMAGE: ghcr.io/rh00000/mahjong-server
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with: { registry: ghcr.io, username: '${{ github.actor }}', password: '${{ secrets.GITHUB_TOKEN }}' }
+      - run: docker buildx imagetools create -t "$IMAGE:$GITHUB_SHA" -t "$IMAGE:latest" "$IMAGE:$GITHUB_SHA-arm64" "$IMAGE:$GITHUB_SHA-amd64"
       - name: Deploy to the VM
         if: env.DEPLOY_HOST != ''
         env:

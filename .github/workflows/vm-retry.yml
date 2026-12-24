@@ -1,6 +1,6 @@
-# Phase 12: retries creating the Oracle Always Free Arm VM until Oracle has capacity.
+# Phase 12: retries creating a free Oracle VM until Oracle has capacity: the Arm one we want, and the small AMD one to use until then.
 # GitHub starts scheduled runs hours late, so one run keeps trying every 5 minutes for ~5.5 hours and the next queues behind it.
-# On success it opens an issue (you get an email) and disables itself. Delete this file once the VM exists.
+# Each VM created opens an issue (you get an email). The AMD one doesn't stop the job; the Arm one disables it. Delete this file then.
 name: vm-retry
 
 on:
@@ -49,44 +49,71 @@ jobs:
           chmod 600 ~/.oci/key.pem ~/.oci/config
           printf '%s\n' "$VM_SSH_PUBLIC_KEY" > ~/vm.pub
 
-      - name: Try to create the VM
+      - name: Try to create the VMs
         env:
           SUBNET: ${{ secrets.OCI_SUBNET }}
         run: |
           set -uo pipefail
-          # A queued run must not make a second VM after the first one succeeded.
-          n=$(oci compute instance list -c "$COMPARTMENT" --display-name mahjong \
-                --query "length(data[?\"lifecycle-state\"!='TERMINATED'])" --raw-output)
-          if [ "${n:-0}" -gt 0 ]; then
-            gh workflow disable vm-retry.yml
-            echo "::error::A VM named mahjong already exists. Disabled this workflow."; exit 1
-          fi
-
-          image=$(oci compute image list -c "$COMPARTMENT" --operating-system "Canonical Ubuntu" \
-                    --operating-system-version "24.04" --shape VM.Standard.A1.Flex \
-                    --sort-by TIMECREATED --sort-order DESC --limit 1 --query 'data[0].id' --raw-output)
-
-          while [ $SECONDS -lt 20000 ]; do
-            sleep 300 &   # passes start at least 5 minutes apart
+          # How many VMs with this name exist. A failed check stops the run, so it can't lead to a second VM.
+          count() {
+            oci compute instance list -c "$COMPARTMENT" --display-name "$1" \
+              --query "length(data[?\"lifecycle-state\"!='TERMINATED'])" --raw-output
+          }
+          # Newest Ubuntu for this shape (Arm and AMD need different images).
+          image() {
+            oci compute image list -c "$COMPARTMENT" --operating-system "Canonical Ubuntu" \
+              --operating-system-version "24.04" --shape "$1" \
+              --sort-by TIMECREATED --sort-order DESC --limit 1 --query 'data[0].id' --raw-output
+          }
+          # launch <name> <shape> <image> <what happens next, for the issue> [more oci options]: tries every zone, succeeds once a VM runs.
+          launch() {
+            local name=$1 shape=$2 image=$3 next=$4 ad out id ip; shift 4
             for ad in $(oci iam availability-domain list -c "$COMPARTMENT" --query 'data[].name' | jq -r '.[]'); do
               if out=$(oci compute instance launch -c "$COMPARTMENT" --availability-domain "$ad" \
-                         --display-name mahjong --shape VM.Standard.A1.Flex \
-                         --shape-config '{"ocpus": 2, "memoryInGBs": 12}' \
+                         --display-name "$name" --shape "$shape" "$@" \
                          --image-id "$image" --subnet-id "$SUBNET" --assign-public-ip true \
                          --ssh-authorized-keys-file ~/vm.pub \
                          --wait-for-state RUNNING --max-wait-seconds 300 2> err.txt); then
                 id=$(jq -r .data.id <<< "$out")
                 ip=$(oci compute instance list-vnics --instance-id "$id" --query 'data[0]."public-ip"' --raw-output)
-                gh issue create --title "Oracle VM created: $ip" \
-                  --body "@${{ github.repository_owner }} The VM is running in $ad at **$ip**. Next: point DuckDNS at it and run deploy/setup.sh. This workflow is now disabled; delete vm-retry.yml."
-                gh workflow disable vm-retry.yml
-                exit 0
+                gh issue create --title "Oracle VM created: $name, $ip" \
+                  --body "@${{ github.repository_owner }} $name ($shape) is running in $ad at **$ip**. $next"
+                return 0
               fi
               if grep -qiE 'out of host capacity|TooManyRequests' err.txt; then
-                echo "$(date -u +%H:%M) $ad: $(grep -oiEm1 'out of host capacity|TooManyRequests' err.txt)"; continue
+                echo "$(date -u +%H:%M) $shape $ad: $(grep -oiEm1 'out of host capacity|TooManyRequests' err.txt)"
+              elif [ "$name" = mahjong-amd ]; then
+                # Oracle offers this shape in one zone only, so the others refuse it. Never a reason to stop trying for Arm.
+                echo "::warning::$shape $ad: $(tr '\n' ' ' < err.txt)"
+              else
+                cat err.txt; exit 1   # a real error (bad key, subnet, limits): fail so GitHub emails you
               fi
-              cat err.txt; exit 1   # a real error (bad key, subnet, limits): fail so GitHub emails you
             done
+            return 1
+          }
+
+          # A queued run must not make a second VM after an earlier one succeeded.
+          arm=$(count mahjong) || exit 1
+          if [ "${arm:-0}" -gt 0 ]; then
+            gh workflow disable vm-retry.yml
+            echo "::error::A VM named mahjong already exists. Disabled this workflow."; exit 1
+          fi
+          arm_image=$(image VM.Standard.A1.Flex)
+          amd_image=$(image VM.Standard.E2.1.Micro)
+
+          while [ $SECONDS -lt 20000 ]; do
+            sleep 300 &   # passes start at least 5 minutes apart
+            if launch mahjong VM.Standard.A1.Flex "$arm_image" \
+                 "Next: run deploy/setup.sh on it and point DuckDNS at it (if mahjong-amd is live, move its data first). This workflow is now disabled; delete vm-retry.yml." \
+                 --shape-config '{"ocpus": 2, "memoryInGBs": 12}'; then
+              gh workflow disable vm-retry.yml
+              exit 0
+            fi
+            # Counted every pass: a launch that timed out may still have made the VM.
+            if amd=$(count mahjong-amd) && [ "${amd:-0}" -eq 0 ]; then
+              launch mahjong-amd VM.Standard.E2.1.Micro "$amd_image" \
+                "Next: point DuckDNS at it and run deploy/setup.sh. This workflow keeps trying for the Arm VM." || true   # no capacity must not end the step (Actions uses bash -e)
+            fi
             wait
           done
-          echo "No capacity during this run; the next one takes over."
+          echo "No Arm capacity during this run; the next one takes over."

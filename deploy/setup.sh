@@ -13,6 +13,16 @@ for port in 80 443; do
 done
 command -v netfilter-persistent >/dev/null && sudo netfilter-persistent save # keep the rules after a reboot
 
+# 2 GB of swap (disk used as spare memory): the AMD VM has only 1 GB, and without it Linux kills a process when memory runs out.
+if [ ! -f /swapfile ]; then
+  sudo fallocate -l 2G /swapfile.new
+  sudo chmod 600 /swapfile.new
+  sudo mkswap /swapfile.new
+  sudo mv /swapfile.new /swapfile # only a finished file gets the name, so a run that died halfway is redone
+fi
+grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab >/dev/null # back on after a reboot
+swapon --show=NAME --noheadings | grep -qx /swapfile || sudo swapon /swapfile
+
 # The database password: made here, kept only on this machine.
 mkdir -p ~/mahjong
 if [ ! -f ~/mahjong/.env ]; then
