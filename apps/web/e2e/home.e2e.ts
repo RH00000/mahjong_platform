@@ -23,6 +23,7 @@ for (const [where, use] of [['desktop', {}], ['phone upright', phone(390, 664)],
     await join.click();
     await expect(name).toBeFocused();
     await expect(askName).toBeInViewport({ ratio: 1 });
+    expect(await askName.evaluate((el) => { const r = el.getBoundingClientRect(); return [0.02, 0.2, 0.4, 0.6, 0.8, 0.98].every((k) => el.contains(document.elementFromPoint(r.left + r.width * k, (r.top + r.bottom) / 2))); }), 'nothing covers the message (Rules is in that corner)').toBe(true);
     await page.screenshot({ path: info.outputPath('no-name.png') });
     expect(await places(), 'nothing moved').toEqual(before);
 
@@ -48,5 +49,24 @@ for (const [where, use] of [['desktop', {}], ['phone upright', phone(390, 664)],
     await join.click();
     await expect.poll(() => sent.length).toBe(1);
     expect(JSON.parse(sent[0]!)).toEqual({ type: 'join', code: 'ABCDE', name: 'Ann' });
+  });
+});
+
+for (const [where, use] of [['desktop', {}], ['phone upright', phone(390, 664)], ['phone sideways', phone(667, 320)]] as const) test.describe(where, () => {
+  test.use(use);
+  test('a recent game with 4 long names keeps its row the same size as the others', async ({ page }, info) => {
+    const game = (id: string, names: string[]) => ({ id, players: names.map((name) => ({ name, bot: false })), finishedAt: '2026-12-24T22:41:00.000Z' });
+    const open = async (games: object[]) => {
+      await page.goto('/');
+      await page.evaluate((g) => localStorage.setItem('mahjong.recent', g), JSON.stringify(games));
+      await page.reload();
+      await page.evaluate(() => document.fonts.ready);
+      return page.getByRole('navigation', { name: 'Recent games' }).getByRole('link').evaluateAll((rows) =>
+        rows.map((r) => { const { left, right } = r.getBoundingClientRect(); return [left, right]; }));
+    };
+    const [short] = await open([game('a', ['Ann', 'Ben', 'Cat', 'Dan'])]);
+    const long = await open([game('a', ['Ann', 'Ben', 'Cat', 'Dan']), game('b', Array(4).fill('Maximilian Wellingto'))]);
+    await page.screenshot({ path: info.outputPath('long-names.png'), fullPage: true });
+    expect(long, 'left and right edge of each row').toEqual([short, short]);
   });
 });

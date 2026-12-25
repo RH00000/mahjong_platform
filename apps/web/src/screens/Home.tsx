@@ -1,29 +1,24 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import type { GameSummary } from '@mahjong/server/src/store';
-import { HTTP_URL } from '../config';
+import { useRef, useState, type FormEvent } from 'react';
+import { recentGames, type RecentGame } from '../recent';
 import { Tile } from '../tiles/Tile';
 import { RulesDrawer } from '../rules/RulesDrawer';
 import s from './Home.module.css';
 
-const RECENT = 5;
-const who = (g: GameSummary) => {
+const who = (g: RecentGame) => {
   const bots = g.players.filter((p) => p.bot).length;
   const names = g.players.filter((p) => !p.bot).map((p) => p.name);
   return [names.join(', '), bots && `${bots} bot${bots > 1 ? 's' : ''}`].filter(Boolean).join(' + ');
 };
 const when = (iso: string) => new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
-/** Finished games, newest first; each opens the replay page. Nothing shows if there are none or the server can't be reached. */
+/** This browser's finished games, newest first; each opens the replay page. Nothing shows if there are none. */
 const Recent = () => {
-  const [games, setGames] = useState<GameSummary[]>([]);
-  useEffect(() => {
-    fetch(`${HTTP_URL}/games`).then((r) => (r.ok ? r.json() : [])).then(setGames, () => {});
-  }, []);
+  const [games] = useState(recentGames);
   if (games.length === 0) return null;
   return (
     <nav className={s.recent} aria-label="Recent games">
       <h2>Recent games</h2>
-      {games.slice(0, RECENT).map((g) => (
+      {games.map((g) => (
         <a key={g.id} href={`?replay=${g.id}`}>
           <span>{who(g)}</span>
           <time dateTime={g.finishedAt}>{when(g.finishedAt)}</time>

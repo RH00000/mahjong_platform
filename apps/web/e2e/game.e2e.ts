@@ -1,3 +1,4 @@
+import type { ServerMsg } from '@mahjong/server/src/protocol';
 import type { FinishedMatch } from '@mahjong/server/src/store';
 import { expect, test, type Page } from '@playwright/test';
 // A relative path: Playwright compiles TypeScript only outside node_modules, and the package link lives inside it.
@@ -12,10 +13,21 @@ const NAME = 'Maximilian Wellingto';
 // Phase 14: the same match on a desktop and on a sideways phone, where the table's own layout is checked all the way through.
 for (const [where, use, onPhone] of [['desktop', {}, false], ['landscape phone', phone(750, 340), true]] as const) test.describe(where, () => {
 test.use(use);
-test('a whole match against 3 bots: each hand scored, the standings match the engine, then a rematch', async ({ page }, info) => {
+test('a whole match against 3 bots: each hand scored, the standings match the engine, then a rematch', async ({ page, browser }, info) => {
   watchDiscards(page);
   if (onPhone) await page.emulateMedia({ reducedMotion: 'reduce' }); // for layoutProblems
+  // The final state arrives twice, as it does when another player leaves after the match: Home must still list it once.
+  if (onPhone) await page.routeWebSocket(`ws://localhost:${SERVER_PORT}/`, (ws) => {
+    const server = ws.connectToServer();
+    server.onMessage((m) => {
+      ws.send(m);
+      if ((JSON.parse(String(m)) as ServerMsg & { match?: { over: boolean } }).match?.over) setTimeout(() => ws.send(m), 100); // apart, or React handles both in one update
+    });
+  });
   await startWithBots(page, NAME);
+  // 5 older games, so this match has to push the oldest one out of Home's list.
+  if (onPhone) await page.evaluate(() => localStorage.setItem('mahjong.recent', JSON.stringify([1, 2, 3, 4, 5].map((n) =>
+    ({ id: `old-${n}`, players: [{ name: `Old ${n}`, bot: false }], finishedAt: '2026-01-01T00:00:00.000Z' })))));
 
   const end = page.getByRole('dialog', { name: 'End of hand' });
   const standings = page.getByRole('dialog', { name: 'Final standings' });
@@ -94,6 +106,22 @@ test('a whole match against 3 bots: each hand scored, the standings match the en
     // The match is over, so the corner's Leave goes home without the "a bot plays your seat" question. (Rematch: the desktop run.)
     await page.getByRole('button', { name: 'Leave', exact: true }).tap();
     await expect(page.getByLabel('Your name')).toHaveValue(NAME);
+
+    // Home lists this browser's games, the new one first, and it opens the replay.
+    const recent = page.getByRole('navigation', { name: 'Recent games' }).getByRole('link');
+    await expect(recent.locator('span')).toHaveText([`${NAME} + 3 bots`, 'Old 1', 'Old 2', 'Old 3', 'Old 4']);
+    await page.screenshot({ path: info.outputPath('recent.png') });
+    await recent.first().tap();
+    await expect(page).toHaveURL(new RegExp(`\\?replay=${id}$`));
+    await expect(page.getByText(/^Move 1 \/ \d+$/)).toBeVisible();
+
+    // Someone else's browser doesn't see it.
+    const other = await (await browser.newContext()).newPage();
+    await other.goto(new URL('/', page.url()).href);
+    await expect(other.getByRole('button', { name: 'Create room' })).toBeEnabled();
+    await expect(other.getByText('Recent games')).toHaveCount(0);
+    await expect(other.getByText(NAME)).toHaveCount(0);
+    await other.context().close();
     return;
   }
 

@@ -147,7 +147,6 @@ describe('over the network', () => {
         append: async () => {},
         finish: async () => {},
         live: async () => [],
-        list: async () => [],
         get: async () => null,
         ping: () => ({ redis: Promise.resolve(), postgres: Promise.resolve() }),
         visit: async () => {},

@@ -23,7 +23,8 @@ const upOrDown = (p: Promise<unknown>, timeoutMs: number): Promise<'up' | 'down'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /**
- * GET /games (the 20 most recent) and GET /games/:id. Read-only and public, so any page may read it (CORS *).
+ * GET /games/:id, one finished game. Read-only and public, so any page may read it (CORS *). There's no list:
+ * it would show everyone's names to everyone.
  * Phase 7: GET /stats, the move latency of every player move since the server started, in ms.
  * Phase 11: GET /health for the host. 200 whenever the process answers: restarting it can't fix a database,
  * so the databases are only reported in the body.
@@ -54,7 +55,6 @@ const serveHttp = async (req: IncomingMessage, res: ServerResponse, store: Store
       return send(200, { ok: true });
     }
     if (req.method !== 'GET' || !store) return send(404, { error: 'not found' });
-    if (path === '/games') return send(200, await store.list());
     const game = id && UUID.test(id) ? await store.get(id) : null;
     if (game) return send(200, game);
     send(404, { error: id ? 'no game with that id' : 'not found' });

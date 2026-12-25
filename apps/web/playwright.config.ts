@@ -4,7 +4,7 @@ import { defineConfig } from '@playwright/test';
 export const SERVER_PORT = 3100;
 /** Phase 10: the bots play fast (not 700 ms a move), so a whole match fits in a test. */
 const BOT_MS = '60';
-/** The tests' own databases (from docker compose), so test games never land in your Recent games. */
+/** The tests' own databases (from docker compose), so test games never land among your dev server's. */
 const STORE_ENV = { DATABASE_URL: 'postgres://mahjong:mahjong@localhost:5432/mahjong_test', REDIS_URL: 'redis://localhost:6379/1' };
 const WEB_PORT = 5199;
 /** Phase 11: parallel workers all connect from localhost; the server's own tests cover the limits. */

@@ -29,7 +29,7 @@ const REMOTE = process.env.REMOTE?.replace(/\/$/, '');
 const HTTP = REMOTE ?? `http://localhost:${PORT}`;
 /** Phase 11: every k6 socket comes from this one machine, so the per-IP and room limits would cut the test off. */
 const NO_LIMITS = { MAX_CONNS_PER_IP: '100000', MAX_ROOMS_PER_IP: '100000', MAX_ROOMS: '100000' };
-// Their own databases, so load games never reach the home page's recent games or the dev server's restore.
+// Their own databases, so load games never reach the real matches or the dev server's restore.
 const PG_ADMIN = 'postgres://mahjong:mahjong@localhost:5432/mahjong';
 const DATABASE_URL = 'postgres://mahjong:mahjong@localhost:5432/mahjong_load';
 const REDIS_URL = 'redis://localhost:6379/2';

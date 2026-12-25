@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { replay, replayMatch, step } from '../src/replay.js';
 import { DEFAULT_TIMINGS, type Timings } from '../src/room.js';
 import { startServer, type RunningServer } from '../src/server.js';
-import { openStore, type FinishedGame, type FinishedHand, type FinishedMatch, type GameSummary, type Store } from '../src/store.js';
+import { openStore, type FinishedGame, type FinishedHand, type FinishedMatch, type Store } from '../src/store.js';
 import { Client, isMatchOver, isOver, type StateMsg } from './net.js';
 
 const DB = process.env.TEST_DATABASE_URL ?? 'postgres://mahjong:mahjong@localhost:5432/mahjong_test';
@@ -117,6 +117,14 @@ const get = async <T>(port: number, path: string, method = 'GET') => {
   const r = await fetch(`http://localhost:${port}${path}`, { method });
   return { status: r.status, body: (await r.json()) as T, cors: r.headers.get('access-control-allow-origin') };
 };
+/** Every stored match, newest first, straight from Postgres: the server has no public list. */
+const storedMatches = async () => {
+  const db = new pg.Client({ connectionString: DB });
+  await db.connect();
+  const r = await db.query<{ id: string; code: string }>('SELECT id, code FROM matches ORDER BY finished_at DESC');
+  await db.end();
+  return r.rows;
+};
 /** My next state with something to decide, after message number `after`. */
 const nextDecision = (c: Client, after: number) =>
   c.waitFor((m) => isOver(m) || (m.type === 'state' && m.view.legal.length > 0 && c.msgs.indexOf(m) > after)) as Promise<StateMsg>;
@@ -139,12 +147,9 @@ describe('finished games', () => {
       await s.rooms.get(code)!.idle(); // the Postgres write runs after the last state is sent
       c.ws.terminate();
 
-      const list = await get<GameSummary[]>(s.port, '/games');
-      const summary = list.body.find((x) => x.code === code);
-      expect(summary, `seed ${seed}`).toMatchObject({ rulesVersion: 2 });
-      const { status, body } = await get<FinishedMatch>(s.port, `/games/${summary!.id}`);
+      const { status, body } = await get<FinishedMatch>(s.port, `/games/${last.match.id}`);
       expect(status).toBe(200);
-      expect(body).toMatchObject({ seed, rulesVersion: 2, stacks: last.match.stacks });
+      expect(body).toMatchObject({ code, seed, rulesVersion: 2, stacks: last.match.stacks });
       expect(body.players).toEqual([{ name: 'me', bot: false }, ...Array(3).fill({ name: 'bot', bot: true })]);
 
       // The replay shows, at every decision point of every hand, exactly what the live match showed.
@@ -209,8 +214,7 @@ describe('finished games', () => {
     // A whole match of bot moves, each saved to Redis first: let the event loop run until it's stored.
     for (let i = 0; i < 5000 && (await store.live()).length > 0; i++) await spin();
     expect(await store.live()).toEqual([]);
-    const list = await get<GameSummary[]>(s2.port, '/games');
-    expect(list.body.map((g) => g.code)).toEqual([code]);
+    expect((await storedMatches()).map((g) => g.code)).toEqual([code]);
   });
 
   it('a move is saved before anyone is shown it', async () => {
@@ -232,19 +236,17 @@ describe('finished games', () => {
     expect((await store.live())[0]!.actions.length).toBeGreaterThan(0);
   });
 
-  it('answers only GET /games and GET /games/<a known id>', async () => {
+  it('answers only GET /games/<a known id>', async () => {
     const s = await boot(() => 'unused');
-    const list = await get<unknown>(s.port, '/games');
-    expect([list.status, list.body, list.cors]).toEqual([200, [], '*']);
     expect((await get(s.port, '/games/not-an-id')).status).toBe(404);
     expect((await get(s.port, `/games/${randomUUID()}`)).body).toEqual({ error: 'no game with that id' });
     expect((await get(s.port, '/nope')).status).toBe(404);
-    expect((await get(s.port, '/games', 'POST')).status).toBe(404);
+    expect((await get(s.port, `/games/${randomUUID()}`, 'POST')).body).toEqual({ error: 'not found' });
   });
 });
 
 describe('v1 games', () => {
-  it('a v1 row (one hand) still loads, as rules version 1, and lists beside the matches', async () => {
+  it('a v1 row (one hand) still loads, as rules version 1', async () => {
     // A real v1 log (test/fixtures/v1-games.json), inserted the way v1 stored it: no rules_version column given.
     const [g] = JSON.parse(readFileSync(new URL('./fixtures/v1-games.json', import.meta.url), 'utf8')) as Pick<FinishedHand, 'seed' | 'actions' | 'result'>[];
     const id = randomUUID();
@@ -254,16 +256,7 @@ describe('v1 games', () => {
       id, 'OLDV1', g!.seed, JSON.stringify([{ name: 'a', bot: false }]), JSON.stringify(g!.actions), JSON.stringify(g!.result),
     ]);
     await db.end();
-    const s = await boot(() => 'v1-list');
-    const { c, code } = await solo(s.port);
-    c.auto = true;
-    const first = c.states().at(-1)!;
-    if (first.view.legal.length) c.act(first);
-    await c.waitFor(isMatchOver);
-    await s.rooms.get(code)!.idle();
-
-    const list = await get<GameSummary[]>(s.port, '/games');
-    expect(list.body.map((x) => [x.code, x.rulesVersion])).toEqual([[code, 2], ['OLDV1', 1]]);
+    const s = await boot(() => 'unused');
     const { body } = await get<FinishedHand>(s.port, `/games/${id}`);
     expect(body).toMatchObject({ rulesVersion: 1, seed: g!.seed, actions: g!.actions, result: g!.result });
     const { state } = replay(body.seed, body.actions);
@@ -312,9 +305,9 @@ describe('restarting the server', () => {
     back.act(first);
     const over = (await back.waitFor(isMatchOver)) as StateMsg;
     await s2.rooms.get(code)!.idle();
-    const list = await get<GameSummary[]>(s2.port, '/games');
-    expect(list.body.map((g) => g.code)).toEqual([code]);
-    const game = await get<FinishedMatch>(s2.port, `/games/${list.body[0]!.id}`);
+    const rows = await storedMatches();
+    expect(rows.map((g) => g.code)).toEqual([code]);
+    const game = await get<FinishedMatch>(s2.port, `/games/${rows[0]!.id}`);
     expect(replayMatch(game.body.seed, game.body.hands.flat()).seq).toBe(over.seq);
     expect(game.body.stacks).toEqual(over.match.stacks);
     expect(await store.live()).toEqual([]);
@@ -467,7 +460,6 @@ describe('visitors', () => {
     // Every other public address, whole: an added field would show here.
     expect((await get(s.port, '/health')).body).toEqual({ ok: true, redis: 'up', postgres: 'up' });
     expect(Object.keys((await get<object>(s.port, '/stats')).body)).toEqual(['moves', 'p50', 'p95', 'p99', 'max']);
-    expect((await get(s.port, '/games')).body).toEqual([]);
   });
 
   it("only our own page's visits count, when the allowed sites are set", async () => {
@@ -510,11 +502,12 @@ describe('what is public', () => {
     const heard = cs.map((c) => JSON.stringify(c.msgs));
     expect(heard[0]).not.toContain(tokens[1]);
     expect(heard[1]).not.toContain(tokens[0]);
-    const list = await get<GameSummary[]>(s.port, '/games');
-    const game = await get<FinishedMatch>(s.port, `/games/${list.body[0]!.id}`);
+    // A finished match can only be opened by its id: no list shows its players' names to everyone.
+    expect(await get(s.port, '/games')).toMatchObject({ status: 404, body: { error: 'not found' } });
+    const game = await get<FinishedMatch>(s.port, `/games/${(await storedMatches())[0]!.id}`);
     const stats = await get<unknown>(s.port, '/stats');
     const health = await get<unknown>(s.port, '/health');
-    for (const body of [list.body, game.body, stats.body, health.body]) for (const tk of tokens) expect(JSON.stringify(body)).not.toContain(tk);
+    for (const body of [game.body, stats.body, health.body]) for (const tk of tokens) expect(JSON.stringify(body)).not.toContain(tk);
     expect(logged.length).toBeGreaterThan(0); // the room, the match and every socket were logged
     for (const tk of tokens) expect(logged.join('')).not.toContain(tk);
     expect(game.body.players).toEqual([{ name: 'Ann', bot: false }, { name: 'Ben', bot: false }, { name: 'bot', bot: true }, { name: 'bot', bot: true }]);

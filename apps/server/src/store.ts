@@ -55,8 +55,6 @@ export interface Store {
   /** Saves the finished match for good, then forgets the live copy. Safe to repeat. */
   finish(match: Omit<FinishedMatch, 'finishedAt' | 'rulesVersion'>): Promise<void>;
   live(): Promise<LiveGame[]>;
-  /** The 20 most recent. */
-  list(): Promise<GameSummary[]>;
   get(id: string): Promise<FinishedGame | null>;
   /** Phase 11, for GET /health: one round trip to each. Rejects (or never settles, while reconnecting) when it's down. */
   ping(): { redis: Promise<unknown>; postgres: Promise<unknown> };
@@ -149,14 +147,6 @@ export const openStore = async (urls: { databaseUrl: string; redisUrl: string },
         }
       } while (cursor !== '0');
       return games;
-    },
-    async list() {
-      const r = await db.query<Row>(
-        `SELECT id, code, players, finished_at, rules_version FROM games
-         UNION ALL SELECT id, code, players, finished_at, rules_version FROM matches
-         ORDER BY finished_at DESC LIMIT 20`,
-      );
-      return r.rows.map(summary);
     },
     async get(id) {
       const m = (await db.query<Row & { hands: Action[][]; stacks: number[] }>('SELECT * FROM matches WHERE id = $1', [id])).rows[0];

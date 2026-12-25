@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useReducer, useRef } from 'react';
 import type { ClientAction, ClientMsg, ServerMsg } from '@mahjong/server/src/protocol';
 import { SERVER_URL } from '../config';
+import { rememberGame } from '../recent';
 import { initialState, reduce } from './state';
 
 const TOKEN_KEY = 'mahjong.token'; // sessionStorage: per tab, so two tabs are two players
@@ -28,6 +29,11 @@ export const useGame = (url: string = SERVER_URL) => {
     if (state.token) sessionStorage.setItem(TOKEN_KEY, state.token);
     else sessionStorage.removeItem(TOKEN_KEY);
   }, [state.token]);
+
+  const { match, seats } = state;
+  useEffect(() => {
+    if (match?.over && match.id) rememberGame(match.id, seats);
+  }, [match, seats]);
 
   const reconnect = useRef<() => void>(() => {});
   useEffect(() => {

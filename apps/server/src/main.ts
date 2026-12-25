@@ -53,7 +53,7 @@ const s = await startServer({
   allowedOrigins: process.env.ALLOWED_ORIGINS?.split(',').map((o) => o.trim()).filter(Boolean),
   log,
 });
-log.info({ port: s.port }, `mahjong server on ws://localhost:${s.port} (games: http://localhost:${s.port}/games)`);
+log.info({ port: s.port }, `mahjong server on ws://localhost:${s.port}`);
 
 /** Phase 11: hosts send SIGTERM on every deploy, Ctrl+C sends SIGINT. Live matches are in Redis; the next server picks them up. */
 const shutdown = async () => {

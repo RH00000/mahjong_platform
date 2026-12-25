@@ -11,36 +11,36 @@ import { SERVER_PORT } from '../playwright.config';
 import { layoutProblems, phone } from './play';
 import { expectNoSpillWhenLong, expectPanel, phonePanelProblems, readPanel, streaks } from './panel';
 
-/** Plays a whole match (me + 3 bots, each of my moves picked by the bot, ready at once after each hand) straight over the socket. */
+/** Plays a whole match (me + 3 bots, each of my moves picked by the bot, ready at once after each hand) straight over the socket. Gives back the match's id once it's saved. */
 const playBotGame = (name: string) =>
-  new Promise<void>((done, fail) => {
+  new Promise<string>((done, fail) => {
     const ws = new WebSocket(`ws://localhost:${SERVER_PORT}`);
     ws.onerror = () => fail(new Error('no game server'));
     ws.onopen = () => ws.send(JSON.stringify({ type: 'create', name }));
     ws.onmessage = (e) => {
       const m = JSON.parse(String(e.data)) as ServerMsg;
       if (m.type === 'joined') ws.send(JSON.stringify({ type: 'fillBots' }));
-      if (m.type === 'state' && m.match.over) return (ws.close(), done());
+      if (m.type === 'state' && m.match.over) return (ws.close(), done(m.match.id!));
       if (m.type === 'state' && m.match.ready && !m.match.ready.seats.includes(m.view.seat)) ws.send(JSON.stringify({ type: 'ready' }));
       if (m.type === 'state' && m.view.legal.length) {
         const { seat: _, ...action } = chooseAction(m.view);
         ws.send(JSON.stringify({ type: 'act', seq: m.seq, action }));
       }
     };
+  }).then(async (id) => {
+    // Saved just after its last message.
+    await expect.poll(async () => (await fetch(`http://localhost:${SERVER_PORT}/games/${id}`)).status, 'the match is saved').toBe(200);
+    return id;
   });
 
-test('a finished match is listed on Home and replays move by move, hand by hand', async ({ page }) => {
-  const name = `Replay ${Date.now() % 100000}`;
-  await playBotGame(name);
+test('a finished match replays move by move, hand by hand', async ({ page }) => {
+  const id = await playBotGame('Replay');
 
-  await page.goto('/');
-  await page.getByRole('navigation', { name: 'Recent games' }).getByRole('link', { name: new RegExp(name) }).click();
-  await expect(page).toHaveURL(/\?replay=[0-9a-f-]{36}$/);
+  await page.goto(`/?replay=${id}`);
   const count = page.getByText(/^Move \d+ \/ \d+$/);
   await expect(count).toHaveText(/^Move 1 \//);
 
   // What the page should show, worked out here from the same saved game.
-  const id = page.url().split('=')[1]!;
   const game = (await (await fetch(`http://localhost:${SERVER_PORT}/games/${id}`)).json()) as FinishedMatch;
   const { hands } = replayMatch(game.seed, game.hands.flat());
   const K = 8; // move 9
@@ -168,13 +168,7 @@ test.describe('phone', () => {
     let id = '', L = -1;
     let hands: ReturnType<typeof replayMatch>['hands'] = [];
     for (let n = 0; n < 5 && L < 0; n++) {
-      const name = `Slim ${Date.now() % 100000}`;
-      await playBotGame(name);
-      // The match is saved just after its last message, so wait for it to be listed.
-      await expect.poll(async () => {
-        const list = (await (await fetch(`http://localhost:${SERVER_PORT}/games`)).json()) as { id: string; players: { name: string }[] }[];
-        return (id = list.find((g) => g.players.some((p) => p.name === name))?.id ?? '');
-      }, 'the match is saved').not.toBe('');
+      id = await playBotGame('Slim');
       const game = (await (await fetch(`http://localhost:${SERVER_PORT}/games/${id}`)).json()) as FinishedMatch;
       hands = replayMatch(game.seed, game.hands.flat()).hands;
       L = hands.findIndex((h) => h.frames.length > 40);
