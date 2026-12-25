@@ -9,7 +9,8 @@
     "test": "vitest run --passWithNoTests",
     "typecheck": "tsc -p tsconfig.json",
     "test:e2e": "playwright test",
-    "icons": "node scripts/icons.mjs"
+    "icons": "node scripts/icons.mjs",
+    "share": "node scripts/share.mjs"
   },
   "dependencies": {
     "@fontsource/alfa-slab-one": "^5.3.1",
