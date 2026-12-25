@@ -25,7 +25,7 @@ New to it? Start with the [player guide](docs/how-to-play.md). The exact rules t
 
 ## What's in it
 
-- Create a room, share the 5-letter code, and play. Empty seats can be filled with bots.
+- Create a room, send the invite link or the 5-letter code, and play. Empty seats can be filled with bots.
 - Turn and claim timers with a countdown. Win, Kong, Pong and Chow buttons appear only when the server says the move is legal.
 - Drop your connection and a bot plays your seat until you come back. Your session token gets the seat back.
 - Restart the server mid-game and the game resumes where it was.

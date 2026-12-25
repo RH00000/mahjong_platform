@@ -18,7 +18,7 @@ export const Lobby = ({ code, seats, you, error, fillBots }: Props) => {
   const me = you ?? 0;
   const empty = 4 - seats.length;
   const copy = () =>
-    navigator.clipboard.writeText(code).then(() => {
+    navigator.clipboard.writeText(`${location.origin}${location.pathname}?room=${code}`).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     }, () => {});
@@ -50,7 +50,7 @@ export const Lobby = ({ code, seats, you, error, fillBots }: Props) => {
           {[...code].map((c, i) => <span key={i} className={s.letter}>{c}</span>)}
         </div>
         <div className={s.buttons}>
-          <button className={s.ghost} onClick={copy}>{copied ? 'Copied' : 'Copy code'}</button>
+          <button className={s.ghost} onClick={copy}>{copied ? 'Link copied' : 'Copy invite link'}</button>
           <button className={s.start} onClick={fillBots}>
             Fill {empty} {empty === 1 ? 'seat' : 'seats'} with bots · Start
           </button>

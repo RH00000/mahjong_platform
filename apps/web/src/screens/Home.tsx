@@ -31,6 +31,10 @@ const Recent = () => {
 const NAME_KEY = 'mahjong.name';
 const NAME_MAX = 20; // same limit as the server
 
+const cleanCode = (x: string) => x.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
+/** The room code of an invite link (`?room=ABCDE`), or ''. */
+const invitedTo = () => cleanCode(new URLSearchParams(location.search).get('room') ?? '');
+
 interface Props {
   ready: boolean;
   busy: boolean;
@@ -41,9 +45,13 @@ interface Props {
 
 export const Home = ({ ready, busy, error, create, join }: Props) => {
   const [name, setName] = useState(() => localStorage.getItem(NAME_KEY) ?? '');
-  const [code, setCode] = useState('');
+  const [invite] = useState(invitedTo);
+  const [code, setCode] = useState(invite);
   const n = name.trim();
-  const remember = () => localStorage.setItem(NAME_KEY, n);
+  const go = () => {
+    localStorage.setItem(NAME_KEY, n);
+    if (invite) history.replaceState(null, '', location.pathname); // used up: Home shouldn't offer this room again after the match
+  };
   const can = ready && !busy;
   // The buttons work with an empty box too: they go to it and say what's missing. Greyed out, they looked broken.
   const [missing, setMissing] = useState<'name' | 'code' | null>(null);
@@ -55,7 +63,7 @@ export const Home = ({ ready, busy, error, create, join }: Props) => {
   };
   const onCreate = () => {
     if (!n) return ask('name');
-    remember();
+    go();
     create(n);
   };
   const onJoin = (e: FormEvent) => {
@@ -63,7 +71,7 @@ export const Home = ({ ready, busy, error, create, join }: Props) => {
     if (!can) return;
     if (!n) return ask('name');
     if (code.length !== 5) return ask('code');
-    remember();
+    go();
     join(code, n);
   };
 
@@ -93,10 +101,10 @@ export const Home = ({ ready, busy, error, create, join }: Props) => {
         <div className={s.joinRow}>
           <input id="code" ref={codeBox} aria-label="Room code" aria-describedby="form-status" placeholder="CODE" value={code}
             // No maxLength: the browser would cut a paste like "  2v 4l5" before the spaces are stripped.
-            onChange={(e) => (setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5)), setMissing(null))} />
+            onChange={(e) => (setCode(cleanCode(e.target.value)), setMissing(null))} />
           <button type="submit" className={s.join} disabled={!can}>Join</button>
         </div>
-        <p id="form-status" className={s.status} role="status">{!ready ? 'Connecting to the server…' : missing === 'code' ? 'Enter the 5-character room code' : error}</p>
+        <p id="form-status" className={s.status} role="status">{!ready ? 'Connecting to the server…' : missing === 'code' ? 'Enter the 5-character room code' : error ?? (invite && code === invite && (n ? 'Press Join to enter this room' : 'Enter your name to join this room'))}</p>
       </form>
 
       <Recent />
