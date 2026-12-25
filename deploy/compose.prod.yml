@@ -22,7 +22,7 @@ services:
     environment:
       DATABASE_URL: postgres://mahjong:${POSTGRES_PASSWORD}@postgres:5432/mahjong
       REDIS_URL: redis://redis:6379
-      ALLOWED_ORIGINS: https://rh00000.github.io
+      ALLOWED_ORIGINS: https://xmahjong.vercel.app,https://rh00000.github.io # the page on Vercel, and the old GitHub Pages link
       TRUST_PROXY: '1' # Caddy is the one proxy in front
       MAX_ROOMS: '200' # the most tables the phase 13 load test tried on this VM: 0 errors, p99 just over 100 ms
       SENTRY_DSN: ${SENTRY_DSN:-}

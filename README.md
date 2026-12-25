@@ -2,7 +2,7 @@
 
 A real-time, 4-player Xiamen mahjong table in the browser. The server runs the rules and decides every move; the browser only draws what the server sends. Play with friends using a room code, or fill the empty seats with bots.
 
-**[Play it here](https://rh00000.github.io/mahjong_platform/)**, on a computer or a phone. It's free and there's no account to make. Playing alone? Create a room and fill the seats with bots.
+**[Play it here](https://xmahjong.vercel.app/)**, on a computer or a phone. It's free and there's no account to make. Playing alone? Create a room and fill the seats with bots.
 
 ![A hand in progress: the Gold indicator in the middle, the claim bar offering a Pong with an 8-second countdown](docs/screenshots/table-claim.png)
 
