@@ -37,9 +37,10 @@ const always = () => {
   let t = 0;
   return () => (t += 1000);
 };
-const boot = async (seed: string, heartbeatMs?: number, now: () => number = always(), log?: ReturnType<typeof capture>['log']) => {
+/** `overGraceMs` 0: with everyone gone, the bots finish the match without the 60 s wait. */
+const boot = async (seed: string, heartbeatMs?: number, now: () => number = always(), log?: ReturnType<typeof capture>['log'], overGraceMs = DEFAULT_TIMINGS.overGraceMs) => {
   // Bots don't wait: the killed seat's moves come at once.
-  server = await startServer({ port: 0, timings: { ...DEFAULT_TIMINGS, botMs: 0 }, newSeed: () => seed, heartbeatMs, now, log });
+  server = await startServer({ port: 0, timings: { ...DEFAULT_TIMINGS, botMs: 0, overGraceMs }, newSeed: () => seed, heartbeatMs, now, log });
   return server.port;
 };
 const connect = async (port: number, opts?: { autoPong?: boolean; headers?: Record<string, string> }) => {
@@ -111,14 +112,14 @@ describe('over the network', () => {
 
   it('GET /stats leaves out bot moves', async () => {
     const seed = 'net-stats-bots';
-    const port = await boot(seed);
+    const port = await boot(seed, undefined, undefined, undefined, 0);
     const cs = await table(port);
     const joined = cs[0]!.msgs.find((m) => m.type === 'joined');
     if (joined?.type !== 'joined') throw new Error('unreachable');
     const room = server!.rooms.get(joined.code)!;
     // Nobody moves: every seat drops, so the bots play the whole match at once.
     for (const c of cs) c.ws.terminate();
-    await spin();
+    await until(() => server!.rooms.size === 0);
     await room.idle();
     expect(server!.rooms.size, `seed ${seed}: the bots should have finished the match and the room closed`).toBe(0);
     const stats = (await (await fetch(`http://localhost:${port}/stats`)).json()) as Record<string, number>;
@@ -216,7 +217,7 @@ describe('over the network', () => {
   });
 
   it('when every human drops mid-hand, the bots finish it and the room closes', async () => {
-    const cs = await table(await boot('net-3'));
+    const cs = await table(await boot('net-3', undefined, undefined, undefined, 0));
     for (const c of cs) c.ws.terminate();
     await Promise.all(cs.map((c) => c.closed));
     // No sleep: the room closes once its bots finish, so poll the event loop, not the clock.

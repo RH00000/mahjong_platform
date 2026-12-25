@@ -29,7 +29,10 @@ export interface Timings {
   botMs: number;
   /** A lobby seat whose player dropped stays theirs this long. */
   lobbyHoldMs: number;
-  /** After the match, the room closes this long after the end unless everyone connected wants a rematch. */
+  /**
+   * After the match, the room closes this long after the end unless everyone connected wants a rematch.
+   * Mid-match with nobody connected, the table waits this long for someone to come back.
+   */
   overGraceMs: number;
   /** Phase 10: between hands, the next hand deals after this even if not everyone pressed ready. */
   nextHandMs: number;
@@ -93,7 +96,7 @@ export class Room {
   private closed = false;
   /** A stored match (seeded, with a store): its id and every action so far, all hands in one list. */
   private log: { id: string; seed: string; actions: Action[] } | null = null;
-  /** Rebuilt after a restart: nobody moves until a player is back, or `pauseTimer` runs out. */
+  /** Nobody is connected mid-match (all dropped, or a restart): nothing moves until a player is back, or `pauseTimer` runs out. */
   private paused = false;
   private pauseTimer: Timer | null = null;
   /** After a restart: players not back yet. They keep a human's clock until they return or it runs out once. */
@@ -207,9 +210,7 @@ export class Room {
       this.openReady();
       return this.enqueue(() => this.afterHand());
     }
-    // Every seat looks away, so without the pause the bots would finish the hand before anyone is back.
-    this.paused = true;
-    this.pauseTimer = setTimeout(() => this.enqueue(() => this.unpause()), this.timings.overGraceMs);
+    this.pause();
   }
 
   /** Server shutdown: stop every timer and take no more jobs. A stored match stays in Redis for the next start. */
@@ -227,7 +228,8 @@ export class Room {
       if (!this.state) {
         this.leaveTimers.set(info, setTimeout(() => this.enqueue(() => this.leave(info)), this.timings.lobbyHoldMs));
         this.sendLobby();
-      } else if (this.ready) {
+      } else if (!this.humans().length && !this.match!.over) this.pause();
+      else if (this.ready) {
         // One fewer human to wait for: the others may all be ready now.
         if (!(await this.checkReady())) this.broadcast(null);
       } else this.schedule(this.seats.indexOf(info) as Seat); // the bot takes over right away
@@ -353,12 +355,20 @@ export class Room {
 
   /** On a bot's turn or a human's timeout, the bot picks from that seat's own view. */
   private async botMove(s: Seat, seq: number): Promise<void> {
-    if (seq !== this.seq || !this.state) return;
+    if (seq !== this.seq || !this.state || this.paused) return; // paused: this move was queued just behind the last player's drop
     const v = viewFor(this.state, s);
     if (v.legal.length === 0) return;
     this.awaited.delete(s); // their clock ran out: from now on an ordinary dropped seat
     const reason = await this.commit(chooseAction(v));
     if (reason) throw new Error(`bot made an illegal move: ${reason}`); // can't happen: it picks from v.legal
+  }
+
+  /** Without this, the bots would finish the match before anyone is back: they don't wait when nobody is watching. */
+  private pause(): void {
+    this.clearTimers();
+    this.deadlines.clear();
+    this.paused = true;
+    this.pauseTimer = setTimeout(() => this.enqueue(() => this.unpause()), this.timings.overGraceMs);
   }
 
   private unpause(): void {
@@ -368,7 +378,7 @@ export class Room {
     this.pauseTimer = null;
     if (!this.humans().length) this.awaited.clear(); // nobody came back at all: the bots finish it at once
     if (this.state!.phase.kind !== 'over') return this.newDecisionPoint(); // fresh clocks: time spent down isn't anyone's
-    // Restored between hands: the ready-up starts now. Nobody back after the pause: the bots go on.
+    // Between hands: the ready-up starts now. Nobody back after the pause: the bots go on.
     this.openReady();
     if (!this.humans().length) this.deal();
   }
@@ -385,7 +395,7 @@ export class Room {
     }
     this.readyAt = Date.now() + this.timings.nextHandMs;
     this.readyTimer = setTimeout(() => this.enqueue(() => {
-      if (this.ready && !this.match!.over) this.deal();
+      if (this.ready && !this.match!.over) this.deal(); // a pause clears `ready`
     }), this.timings.nextHandMs);
   }
 

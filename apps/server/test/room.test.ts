@@ -314,18 +314,6 @@ describe('timers and bots', () => {
     }
     expect(botWindows).toBeGreaterThan(0);
   });
-
-  it('with no human connected, the bots finish the whole match at once and the room closes', async () => {
-    const room = makeRoom('s1');
-    const c = new FakeConn();
-    room.join('me', c);
-    room.fillBots(c);
-    await settle(room);
-    room.disconnect(c);
-    // Hundreds of decisions at 700 ms, plus 20 s ready-ups, would be minutes; a few ms of fake time must be enough.
-    for (let i = 0; i < 2000 && closed.length === 0; i++) await settle(room, 1);
-    expect(closed).toEqual([room]);
-  });
 });
 
 /** Every seat's moves picked by the bot, to the end of the current hand. */
@@ -476,7 +464,7 @@ describe('closing a finished room', () => {
     const { room, conns } = await fullRoom('m1');
     await playMatch(room, conns);
     await settle(room, T.overGraceMs - 1);
-    expect(closed).toEqual([]);
+    expect(closed.length).toBe(0);
     await settle(room, 1);
     expect(closed).toEqual([room]);
   });
@@ -569,6 +557,101 @@ describe('disconnect and resume', () => {
     room.resume('nope', c);
     await settle(room);
     expect(c.errors()).toEqual(['unknown token']);
+  });
+});
+
+describe('nobody connected', () => {
+  /** Me in seat 0 and 3 bots. */
+  const solo = async (seed: string) => {
+    const room = makeRoom(seed);
+    const c = new FakeConn();
+    room.join('me', c);
+    room.fillBots(c);
+    await settle(room);
+    return { room, c };
+  };
+  const back = async (room: Room, c: FakeConn) => {
+    const again = new FakeConn();
+    room.resume(c.token(), again);
+    await settle(room);
+    return again;
+  };
+
+  it('mid-hand, nothing moves until I am back within 60 s, and I get a full clock', async () => {
+    const seen = { mine: 0, bots: 0 };
+    for (let i = 0; i < 40; i++) {
+      const why = `seed solo${i}`;
+      const { room, c } = await solo(`solo${i}`);
+      // i moves in: some drops land on my decision, some while a bot is thinking.
+      for (let k = 0; k < i; k++) if (!(await stepHuman(room, [c]))) await settle(room, T.botMs);
+      const s = c.last()!;
+      if (s.view.phase.kind === 'over') continue;
+      room.disconnect(c);
+      if (i % 2) vi.advanceTimersByTime(T.botMs); // a bot's clock runs out before the room gets to the drop
+      await settle(room, T.overGraceMs - 1);
+
+      const again = await back(room, c);
+      expect(again.last(), why).toMatchObject({ seq: s.seq, event: null });
+      expect(again.last()!.view, why).toEqual(s.view);
+      if (s.view.legal.length) {
+        seen.mine++;
+        expect(again.last()!.timeLeftMs, why).toBe(s.view.phase.kind === 'turn' ? T.turnMs : T.windowMs);
+        expect(await stepHuman(room, [again]), why).toBe(true);
+        expect(again.errors(), why).toEqual([]);
+      } else {
+        seen.bots++;
+        await settle(room, T.botMs);
+        expect(again.last()!.seq, `${why}: the bots never went on`).toBeGreaterThan(s.seq);
+      }
+      await room.stop();
+    }
+    expect(seen.mine).toBeGreaterThan(5);
+    expect(seen.bots).toBeGreaterThan(5);
+  });
+
+  it('between hands, the next hand waits for me, with a fresh 20 s', async () => {
+    const { room, c } = await solo('m1');
+    for (let i = 0; i < 1000 && !c.last()!.match.ready; i++) if (!(await stepHuman(room, [c]))) await settle(room, T.botMs);
+    const s = c.last()!;
+    expect(s.match).toMatchObject({ over: false, ready: { seats: [], humans: [0] } });
+    room.disconnect(c);
+    vi.advanceTimersByTime(T.nextHandMs); // the deal's clock runs out before the room gets to the drop
+    await settle(room, T.overGraceMs - 1);
+
+    const again = await back(room, c);
+    expect(again.last()).toMatchObject({ seq: s.seq, timeLeftMs: T.nextHandMs, match: { ready: { seats: [], humans: [0] } } });
+    room.readyUp(again);
+    await settle(room);
+    expect(again.last()!.seq).toBe(s.seq + 1);
+    expect(again.last()!.view.phase.kind).not.toBe('over');
+    await room.stop();
+  });
+
+  it('after 60 s away, the bots finish the whole match at once and the room closes', async () => {
+    const { room, c } = await solo('s1');
+    room.disconnect(c);
+    await settle(room, T.overGraceMs - 1);
+    expect(closed.length).toBe(0);
+    // Hundreds of decisions at 700 ms, plus 20 s ready-ups, would be minutes; a few ms of fake time must be enough.
+    for (let i = 0; i < 2000 && closed.length === 0; i++) await settle(room, 1);
+    expect(closed).toEqual([room]);
+  });
+
+  it('with friends, only the last one leaving stops the table, and the first one back restarts it', async () => {
+    const { room, conns } = await fullRoom('s1');
+    const c = conns.find((x) => x.last()!.view.legal.length)!;
+    const other = conns.find((x) => x !== c)!;
+    for (const x of conns) if (x !== other) room.disconnect(x);
+    await settle(room, T.botMs);
+    const seq = other.last()!.seq;
+    expect(seq).toBeGreaterThan(c.last()!.seq); // one player left: the bot covers the dropped seats
+    room.disconnect(other);
+    await settle(room, T.overGraceMs - 1);
+    const again = await back(room, other);
+    expect(again.last()!.seq).toBe(seq);
+    await settle(room, T.turnMs + T.windowMs);
+    expect(again.last()!.seq).toBeGreaterThan(seq);
+    await room.stop();
   });
 });
 
