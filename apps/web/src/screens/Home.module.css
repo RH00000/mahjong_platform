@@ -47,6 +47,9 @@
 .recent a:hover { box-shadow: inset 0 0 0 2px var(--cream-muted); }
 .recent a:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
 
+/* Beside the Rules button, with the same look. */
+.feedback { composes: toggle from '../rules/RulesDrawer.module.css'; text-decoration: none; }
+
 /* Phase 14, on a phone (same query as phone.ts): one scrolling column; sideways, recent games go beside the form. */
 @media (pointer: coarse) and (max-device-width: 499px), (pointer: coarse) and (max-device-height: 499px) {
   .home { height: auto; min-height: 100%; overflow: visible; padding: 20px; display: grid; gap: 20px 28px; align-content: start; }
@@ -62,4 +65,7 @@
   .title h1 { font-size: 32px; max-width: none; white-space: nowrap; }
   .form { grid-column: 1; } /* also with no recent games: on the right it would sit under the Rules button */
   .recent { grid-column: 2; grid-row: 1 / 3; margin-top: 48px; align-self: start; /* below the Rules button */ }
+}
+@media (pointer: coarse) and (max-device-width: 499px) and (orientation: portrait), (pointer: coarse) and (max-device-height: 499px) and (orientation: portrait) {
+  .title { margin-top: 44px; } /* below the Feedback and Rules buttons */
 }

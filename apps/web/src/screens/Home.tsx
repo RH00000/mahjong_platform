@@ -108,7 +108,7 @@ export const Home = ({ ready, busy, error, create, join }: Props) => {
       </form>
 
       <Recent />
-      <RulesDrawer />
+      <RulesDrawer before={<a className={s.feedback} href="https://github.com/RH00000/mahjong_platform/issues/new" target="_blank">Feedback</a>} />
     </main>
   );
 };
