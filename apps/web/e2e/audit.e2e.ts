@@ -383,6 +383,7 @@ for (const [what, setup] of [
   ['all browser storage is blocked', (p: Page) => p.addInitScript(block, ['localStorage', 'sessionStorage'] as ('localStorage' | 'sessionStorage')[])],
   ['the recent games are not JSON', (p: Page) => p.addInitScript(() => localStorage.setItem('mahjong.recent', '[{"id":'))],
   ['the recent games are JSON but not a list', (p: Page) => p.addInitScript(() => localStorage.setItem('mahjong.recent', 'null'))],
+  ['the recent games hold damaged entries', (p: Page) => p.addInitScript(() => localStorage.setItem('mahjong.recent', '[null,{},{"id":"x","players":null}]'))],
 ] as const)
   test(`Home still shows when ${what}`, async ({ page }) => {
     await setup(page);

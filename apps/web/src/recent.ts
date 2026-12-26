@@ -11,7 +11,7 @@ export type RecentGame = Pick<GameSummary, 'id' | 'players' | 'finishedAt'>;
 export const recentGames = (): RecentGame[] => {
   try {
     const x: unknown = JSON.parse(local.get(KEY) ?? '[]');
-    return Array.isArray(x) ? (x as RecentGame[]) : [];
+    return Array.isArray(x) ? (x as (RecentGame | null)[]).filter((g): g is RecentGame => Array.isArray(g?.players)) : [];
   } catch {
     return []; // damaged: start a new list
   }
