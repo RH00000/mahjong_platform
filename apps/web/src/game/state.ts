@@ -79,8 +79,11 @@ export const reduce = (s: ClientState, m: ServerMsg | LocalMsg): ClientState => 
   }
 };
 
-/** The server's reasons in the player's words. */
-export const errorText = (reason: string | null): string | null => (reason === 'unknown token' ? 'That room has closed' : reason);
+/** What the server says to a press that crossed a new state on its way: the table already shows what happened, so there's nothing to add. */
+const CROSSED = /^stale|^the match has already started$|^nothing to be ready for$/;
+/** The server's last error in the player's words. */
+export const errorText = ({ error, view }: ClientState): string | null =>
+  error === 'unknown token' ? 'That room has closed' : view && error && CROSSED.test(error) ? null : error;
 
 export type Screen = 'home' | 'lobby' | 'table' | 'replaced';
 export const screenOf = (s: ClientState): Screen => (s.replaced ? 'replaced' : s.view ? 'table' : s.code ? 'lobby' : 'home');

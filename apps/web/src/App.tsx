@@ -24,7 +24,7 @@ const useLost = (open: boolean) => {
 const Game = () => {
   const g = useGame();
   const st = g.state;
-  const error = errorText(st.error);
+  const error = errorText(st);
   const note = useLost(st.conn === 'open') ? 'Connection lost, reconnecting…' : error; // DESIGN.md Voice
   switch (screenOf(st)) {
     case 'home':

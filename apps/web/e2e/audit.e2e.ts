@@ -281,12 +281,52 @@ test('a resume refused for now ("too many connections") does not throw my seat a
   await expect(page.getByLabel('Your hand')).toBeVisible();
 });
 
+test('a late answer refused as stale does not cover the next decision', async ({ page }) => {
+  const f = await sit(page, stateMsg(find(myCall), 7));
+  // The server's order when the window closes just before my answer arrives: the new state, then the refusal.
+  f.on = (m, reply) => { if (m.type === 'act') { reply(stateMsg(find(myTurn), 8)); reply({ type: 'error', reason: 'stale: you acted on 7, the game is at 8' }); } };
+  await page.getByRole('button', { name: /Pass/ }).click();
+  await expect(page.getByLabel('Your hand').locator('[aria-pressed="true"]')).toBeVisible();
+  await settle(page);
+  await expect(page.getByText(/^Your turn/)).toBeVisible({ timeout: 1000 });
+  await expect(page.getByText(/stale/)).toHaveCount(0);
+});
+
+test('Next hand pressed just as the clock dealt it puts no error on the new hand', async ({ page }) => {
+  const f = await sit(page, stateMsg(find(handOver), 40));
+  // The server's order when its own deal wins the race: the new hand, then the refusal.
+  f.on = (m, reply) => { if (m.type === 'ready') { reply(stateMsg(find(myDeal), 41)); reply({ type: 'error', reason: 'nothing to be ready for' }); } };
+  await end(page).getByRole('button', { name: 'Next hand' }).click();
+  await expect(end(page)).toBeHidden();
+  await settle(page);
+  await expect(page.getByText(/^Your turn/)).toBeVisible({ timeout: 1000 });
+});
+
 test('coming back to a room that is gone is said in plain words', async ({ page }) => {
   await page.addInitScript(() => sessionStorage.setItem('mahjong.token', 'gone')); // the real server doesn't know it
   await page.goto('/');
   await expect.poll(() => page.evaluate(() => sessionStorage.getItem('mahjong.token'))).toBeNull();
   await expect(page.getByRole('button', { name: 'Create room' })).toBeEnabled();
   await expect(page.locator('#form-status')).not.toHaveText(/token/);
+});
+
+test('a double click on "Start" does not put an error on the table (real server, 100 ms away)', async ({ page }) => {
+  await page.routeWebSocket(GAME_WS, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => void setTimeout(() => server.send(m), 50));
+    server.onMessage((m) => void setTimeout(() => ws.send(m), 50));
+  });
+  await page.goto('/');
+  await page.getByLabel('Your name').fill('Twice');
+  await page.getByRole('button', { name: 'Create room' }).click();
+  await page.getByRole('button', { name: /with bots/ }).dblclick();
+  await expect(page.getByLabel('Your hand')).toBeVisible();
+  const seen = await page.evaluate(async () => {
+    for (const t0 = performance.now(); performance.now() - t0 < 500; await new Promise(requestAnimationFrame))
+      if (document.body.innerText.includes('already started')) return true;
+    return false;
+  });
+  expect(seen, 'an error note on the table').toBe(false);
 });
 
 // ---- Storage ----------------------------------------------------------------------------
