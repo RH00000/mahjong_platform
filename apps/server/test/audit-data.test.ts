@@ -315,6 +315,27 @@ describe('real databases, link cut', () => {
     expect(next.seq).toBeGreaterThan(d.seq);
   });
 
+  it('Postgres is down when a match ends: the result is saved once it is back, even after a rematch', async () => {
+    let n = 0;
+    const failed: string[] = [];
+    const errors = makeLogger('error', undefined, { write: (l: string) => void (l.includes('room job failed') && failed.push(l)) });
+    const s = await boot(store, () => `pg-down-${n++}`, { nextHandMs: 20 }, errors);
+    const { c, code } = await solo(s.port);
+    await pgLink.down();
+    auto(c);
+    const first = (await c.waitFor(isMatchOver)) as StateMsg;
+    await vi.waitFor(() => expect(failed, 'the save was tried and failed').not.toEqual([]));
+    await pgLink.up();
+    expect((await direct.live()).map((g) => g.id), 'so far the match is still in Redis').toEqual([first.match.id]);
+
+    c.send({ type: 'ready' }); // rematch
+    const second = (await c.waitFor((m) => isMatchOver(m) && (m as StateMsg).match.id !== first.match.id)) as StateMsg;
+    await s.rooms.get(code)!.idle();
+    expect(await direct.get(second.match.id!), 'Postgres works again: the rematch is saved').not.toBeNull();
+    const kept = { postgres: (await direct.get(first.match.id!)) !== null, redis: (await direct.live()).some((g) => g.id === first.match.id) };
+    expect(kept.postgres || kept.redis, `first match, seed pg-down-0: ${JSON.stringify(kept)}`).toBe(true);
+  });
+
   it('Postgres drops its idle connections: the server lives, and the next match is saved with the right stacks', async () => {
     const s = await boot(store, () => 'pg-idle-1', { nextHandMs: 20 });
     const { c, code } = await solo(s.port);

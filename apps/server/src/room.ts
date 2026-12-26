@@ -97,6 +97,9 @@ export class Room {
   private readyAt: number | null = null;
   private readyTimer: Timer | null = null;
   private overTimer: Timer | null = null;
+  /** The match is over but not in Postgres yet. A rematch waits for it: starting one overwrites the only copy, in Redis. */
+  private unsaved = false;
+  private saveTimer: Timer | null = null;
   private closed = false;
   /** Closed by a server shutdown: the game is still in Redis, so nobody is told the room is gone. */
   private stopping = false;
@@ -402,6 +405,7 @@ export class Room {
     this.deadlines.clear();
     this.ready = new Set();
     if (this.match!.over) {
+      this.unsaved = this.log !== null;
       this.overTimer = setTimeout(() => this.enqueue(() => this.close()), this.timings.overGraceMs);
       return;
     }
@@ -413,10 +417,17 @@ export class Room {
 
   /** After the broadcast of a hand's end: the match goes to Postgres if it's over, then the ready-up may already be complete. */
   private async afterHand(): Promise<void> {
-    if (this.match!.over && this.log) {
-      const { id, seed } = this.log;
+    if (this.unsaved) {
+      const { id, seed } = this.log!;
       const players = this.publicSeats().map(({ name, bot }) => ({ name, bot }));
-      await this.store!.finish({ id, code: this.code, seed, players, hands: this.hands, stacks: this.match!.stacks });
+      try {
+        await this.store!.finish({ id, code: this.code, seed, players, hands: this.hands, stacks: this.match!.stacks });
+      } catch (err) {
+        // Tried again until the room closes; after that the next server start saves it from Redis.
+        if (!this.closed) this.saveTimer = setTimeout(() => this.enqueue(() => this.afterHand()), SAVE_RETRY_MS);
+        throw err;
+      }
+      this.unsaved = false;
       this.hooks.log.info({ room: this.code, id, hands: this.hands.length, players: players.map((p) => p.name) }, 'match finished');
     }
     await this.checkReady();
@@ -427,6 +438,7 @@ export class Room {
     if (!this.ready || this.paused) return false;
     const humans = this.humans();
     if (this.match!.over) {
+      if (this.unsaved) return false; // `afterHand` comes back here once it's saved
       if (!humans.length) return this.close(), true;
       if (!humans.every((s) => this.ready!.has(s))) return false;
       await this.startMatch();
@@ -459,6 +471,7 @@ export class Room {
     this.clearReady();
     if (this.overTimer) clearTimeout(this.overTimer);
     if (this.pauseTimer) clearTimeout(this.pauseTimer);
+    if (this.saveTimer) clearTimeout(this.saveTimer);
   }
 
   private clearReady(): void {
