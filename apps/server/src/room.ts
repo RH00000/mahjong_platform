@@ -63,6 +63,7 @@ type Timer = ReturnType<typeof setTimeout>;
 const SEATS: Seat[] = [0, 1, 2, 3];
 /** How long after a failed save it's tried again. */
 const SAVE_RETRY_MS = 3000;
+const CLOSED: ServerMsg = { type: 'error', reason: 'this room has closed' };
 const newSeed = (): string => randomBytes(16).toString('hex');
 
 /** Another seat's 暗杠 hides its tile. Everything else in an event is public. */
@@ -97,6 +98,8 @@ export class Room {
   private readyTimer: Timer | null = null;
   private overTimer: Timer | null = null;
   private closed = false;
+  /** Closed by a server shutdown: the game is still in Redis, so nobody is told the room is gone. */
+  private stopping = false;
   /** A stored match (seeded, with a store): its id and every action so far, all hands in one list. */
   private log: { id: string; seed: string; actions: Action[] } | null = null;
   /** Nobody is connected mid-match (all dropped, or a restart): nothing moves until a player is back, or `pauseTimer` runs out. */
@@ -132,7 +135,7 @@ export class Room {
       this.hooks.onJoin(token, this);
       conn.send({ type: 'joined', code: this.code, token });
       return this.startIfFull();
-    });
+    }, () => conn.send({ type: 'error', reason: 'no room with that code' }));
   }
 
   resume(token: string, conn: Conn): void {
@@ -152,7 +155,7 @@ export class Room {
       if (this.paused) this.unpause(); // clocks first, so the state below carries the time left
       if (this.ready) return this.broadcast(null); // everyone's "n / m ready" counts one more human
       this.sendState(this.seats.indexOf(info) as Seat, null);
-    });
+    }, () => conn.send({ type: 'error', reason: 'unknown token' }));
   }
 
   fillBots(conn: Conn): void {
@@ -161,7 +164,7 @@ export class Room {
       if (this.state) return conn.send({ type: 'error', reason: 'the match has already started' });
       while (this.seats.length < 4) this.seats.push({ name: 'bot', token: null, conn: null });
       return this.start();
-    });
+    }, () => conn.send(CLOSED));
   }
 
   act(conn: Conn, seq: number, action: ClientAction): void {
@@ -174,7 +177,7 @@ export class Room {
       const seat = this.seats.indexOf(info) as Seat;
       const reason = await this.commit({ ...action, seat } as Action, queuedAt);
       if (reason) conn.send({ type: 'error', reason });
-    });
+    }, () => conn.send(CLOSED));
   }
 
   /** Phase 10: between hands, ready for the next one; after the match, ready for a rematch. */
@@ -185,7 +188,7 @@ export class Room {
       if (!this.ready || this.paused) return conn.send({ type: 'error', reason: 'nothing to be ready for' });
       this.ready.add(this.seats.indexOf(info) as Seat);
       if (!(await this.checkReady())) this.broadcast(null);
-    });
+    }, () => conn.send(CLOSED));
   }
 
   /**
@@ -218,7 +221,7 @@ export class Room {
 
   /** Server shutdown: stop every timer and take no more jobs. A stored match stays in Redis for the next start. */
   stop(): Promise<void> {
-    this.closed = true;
+    this.closed = this.stopping = true;
     this.clearTimers();
     return this.tail;
   }
@@ -248,10 +251,10 @@ export class Room {
 
   // ---- Inside the queue -----------------------------------------------------------
 
-  /** Returning fn's promise is what makes the next job wait for an async one (Phase 6 storage). */
-  private enqueue(fn: () => void | Promise<void>): void {
+  /** Returning fn's promise is what makes the next job wait for an async one (Phase 6 storage). `ifClosed`: the answer to a player whose message found the room closed. */
+  private enqueue(fn: () => void | Promise<void>, ifClosed?: () => void): void {
     this.tail = this.tail
-      .then(() => (this.closed ? undefined : fn()))
+      .then(() => (!this.closed ? fn() : this.stopping ? undefined : ifClosed?.()))
       .catch((err: unknown) => this.hooks.log.error({ err, room: this.code }, 'room job failed'));
   }
 
@@ -446,6 +449,7 @@ export class Room {
     if (this.closed) return;
     this.closed = true;
     this.clearTimers();
+    if (this.state) this.broadcast(null); // whoever is still on the standings sees there's no rematch to wait for (`ready` is null)
     this.hooks.onClose(this);
   }
 

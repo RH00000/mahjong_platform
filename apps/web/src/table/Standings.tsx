@@ -9,6 +9,8 @@ interface Props {
   you: Seat;
   seats: LobbySeat[];
   match: MatchView;
+  /** What the server said to the last thing I pressed. */
+  error: string | null;
   onRematch: () => void;
   onLeave: () => void;
   /** Phase 14 (your pick A): the ranking on the left, each player's hands on the same row on the right. */
@@ -27,7 +29,7 @@ export const ranks = (stacks: number[]): string[] =>
   });
 
 /** Phase 10: after the last hand. Ranking with stack bars, then hand by hand (each column opens that hand's replay). */
-export const Standings = ({ you, seats, match, onRematch, onLeave, phone = false }: Props) => {
+export const Standings = ({ you, seats, match, error, onRematch, onLeave, phone = false }: Props) => {
   const r = ranks(match.stacks);
   const order = ([0, 1, 2, 3] as Seat[]).sort((a, b) => match.stacks[b]! - match.stacks[a]! || a - b);
   const top = Math.max(...match.stacks, 1);
@@ -83,11 +85,11 @@ export const Standings = ({ you, seats, match, onRematch, onLeave, phone = false
         </div>
 
         <footer className={s.foot}>
-          <span className={s.note}>{ready && `${want} / ${ready.humans.length} want a rematch`}</span>
+          <span className={s.note} role="status">{error ?? (ready ? `${want} / ${ready.humans.length} want a rematch` : 'This room has closed')}</span>
           {/* On a phone the corner's Leave is right there. */}
           {!phone && <button className={s.ghost} onClick={onLeave}>Leave</button>}
           {/* autoFocus: Enter is rematch */}
-          <button className={s.cta} autoFocus disabled={imIn} onClick={onRematch}>{imIn ? 'Waiting for others…' : 'Rematch'}</button>
+          <button className={s.cta} autoFocus disabled={imIn || !ready} onClick={onRematch}>{imIn ? 'Waiting for others…' : 'Rematch'}</button>
         </footer>
       </motion.section>
     </motion.div>

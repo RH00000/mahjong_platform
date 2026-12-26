@@ -104,6 +104,45 @@ const fake = () => {
 describe('the 60 s close', () => {
   fake();
 
+  it('players still on the standings are told something when they click Rematch after the room closed', async () => {
+    const { room, conns } = await fullRoom('m1');
+    await playMatch(room, conns);
+    await settle(room, T.overGraceMs);
+    expect(closed).toEqual([room]);
+    const n = conns[0]!.msgs.length;
+    room.readyUp(conns[0]!);
+    await settle(room, T.overGraceMs);
+    expect(conns[0]!.msgs.length > n || conns[0]!.closed, 'no message, and the socket stays open').toBe(true);
+  });
+
+  it('a refresh while the finished match is being saved gets an answer', async () => {
+    const g = gated();
+    const room = makeRoom('m1', g.store);
+    const me = new FakeConn();
+    room.join('me', me);
+    room.fillBots(me);
+    await settle(room);
+    g.hold = (op) => op === 'finish';
+    for (let n = 0; n < 20_000 && !g.waiting.length; n++) {
+      const s = me.last()!;
+      if (s.view.legal.length) room.act(me, s.seq, noSeat(chooseAction(s.view)));
+      else if (s.match.ready) room.readyUp(me);
+      await vi.advanceTimersByTimeAsync(s.view.legal.length || s.match.ready ? 0 : T.botMs);
+    }
+    expect(me.last()!.match.over).toBe(true);
+    const tab = new FakeConn();
+    room.disconnect(me);
+    room.resume(me.token(), tab);
+    await flush();
+    g.release();
+    await settle(room, 1000);
+    expect(tab.msgs.length, 'neither joined nor an error').toBeGreaterThan(0);
+  });
+});
+
+describe('the 60 s close', () => {
+  fake();
+
   it('a rematch voted 1 ms before it is safe, however long the new match takes to save', async () => {
     const g = gated();
     const { room, conns } = await fullRoom('m1', g.store);

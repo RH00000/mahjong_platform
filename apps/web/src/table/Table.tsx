@@ -140,7 +140,7 @@ export const Table = ({ view: v, seq, joins = 0, seats, timeLeftMs, error, act, 
         {ph.kind === 'over' && createPortal(
           <div className={s.overlay} style={{ '--k': k } as React.CSSProperties}>
             {standings && match?.over && !controls
-              ? <Standings you={v.seat} seats={seats} match={match} onRematch={onReady} onLeave={onLeave} phone={phone} />
+              ? <Standings you={v.seat} seats={seats} match={match} error={error} onRematch={onReady} onLeave={onLeave} phone={phone} />
               : <EndPanel joins={joins} view={v} seats={seats} match={match} timeLeftMs={timeLeftMs} onReady={onReady} onStandings={() => setStandings(true)} controls={controls} phone={phone} />}
           </div>,
           document.body,
