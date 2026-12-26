@@ -139,6 +139,9 @@ describe('one rejected Redis write', () => {
     await settle(room, 10 * 60_000);
     // A retry (state), an error, or at least the lobby with all 4 seats.
     expect(cs[3]!.msgs.map((m) => m.type).filter((t) => t !== 'joined')).not.toEqual([]);
+    room.fillBots(cs[0]!); // the lobby's Start button
+    await settle(room);
+    expect(cs.map((c) => c.last()?.seq), 'pressed again, it starts for all 4').toEqual([1, 1, 1, 1]);
     await room.stop();
   });
 

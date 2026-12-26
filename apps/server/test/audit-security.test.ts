@@ -221,6 +221,42 @@ describe('names', () => {
   });
 });
 
+describe('logs', () => {
+  it('a Redis that refuses writes (full, or its disk is) does not put seat tokens or the seed in the log', async () => {
+    // A stand-in Redis that answers every write with OOM, as a real one does at maxmemory.
+    const redis = tcpServer((c) => {
+      c.on('error', () => {});
+      c.on('data', (d) => {
+        for (const m of d.toString().matchAll(/\*\d+\r\n\$\d+\r\n(\w+)\r\n/g)) {
+          const cmd = m[1]!.toLowerCase();
+          if (cmd === 'info') c.write('$17\r\nredis_version:8.0\r\n');
+          else if (cmd === 'scan') c.write('*2\r\n$1\r\n0\r\n*0\r\n');
+          else if (cmd === 'exec') c.write('-EXECABORT Transaction discarded because of previous errors.\r\n');
+          else if (['hset', 'rpush'].includes(cmd)) c.write("-OOM command not allowed when used memory > 'maxmemory'.\r\n");
+          else c.write(cmd === 'del' ? '+QUEUED\r\n' : '+OK\r\n');
+        }
+      });
+    });
+    await new Promise<void>((r) => redis.listen(0, () => r()));
+    const logged: string[] = [];
+    const log = makeLogger('debug', undefined, { write: (l: string) => void logged.push(l) });
+    const st = await openStore({ databaseUrl: DB, redisUrl: `redis://localhost:${(redis.address() as AddressInfo).port}` }, log);
+    try {
+      server = await startServer({ port: 0, newSeed: () => 'secret-seed-1', store: st, log });
+      const c = await connect(server.port);
+      c.send({ type: 'create', name: 'Ann' });
+      const j = await c.waitFor((m) => m.type === 'joined');
+      if (j.type !== 'joined') throw new Error('unreachable');
+      c.send({ type: 'fillBots' });
+      await vi.waitFor(() => expect(logged.join('')).toContain('room job failed'));
+      expect({ token: logged.join('').includes(j.token), seed: logged.join('').includes('secret-seed-1') }, 'in the log').toEqual({ token: false, seed: false });
+    } finally {
+      await st.close();
+      redis.close();
+    }
+  });
+});
+
 /** The real `pnpm start`, on a free port, without Sentry. */
 const startMain = async () => {
   const p = spawn(process.execPath, ['--import', 'tsx', 'src/main.ts'], {
