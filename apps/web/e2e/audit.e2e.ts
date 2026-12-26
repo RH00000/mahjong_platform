@@ -107,6 +107,18 @@ const lobby: ServerMsg = { type: 'lobby', code: 'ABCDE', seats: [SEATS[0]!], you
 
 // ---- After the match ------------------------------------------------------------------
 
+test('after a rematch, the last hand of the second match shows its score panel before the standings', async ({ page }) => {
+  const last = find(matchOver);
+  const f = await sit(page, stateMsg(last, 50));
+  await end(page).getByRole('button', { name: 'See standings' }).click();
+  f.on = (m, reply) => { if (m.type === 'ready') reply(stateMsg(find(myTurn), 1)); };
+  await standings(page).getByRole('button', { name: 'Rematch' }).click();
+  await expect(standings(page)).toBeHidden();
+  f.push(stateMsg(last, 60));
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await expect(end(page), 'who won, and the score').toBeVisible({ timeout: 2000 });
+});
+
 test('Rematch after the room has closed says something (the real server, closing 300 ms after the match)', async ({ page }) => {
   let clock = 0;
   const server = await startServer({ port: 0, timings: { turnMs: 20_000, windowMs: 8000, botMs: 1, lobbyHoldMs: 30_000, overGraceMs: 300, nextHandMs: 20_000 }, newSeed: () => 'audit-0', now: () => (clock += 1000) }); // a clock that always refills the rate limit

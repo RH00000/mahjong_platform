@@ -80,6 +80,7 @@ export const Table = ({ view: v, seq, joins = 0, seats, timeLeftMs, error, act, 
   useEffect(() => void (lastDrawn.current = drawn), [drawn]);
   // After the last hand the score panel comes first, then the standings on "See standings".
   const [standings, setStandings] = useState(false);
+  if (standings && !match?.over) setStandings(false); // a rematch: its last hand shows the score first too
   const stack = (seat: Seat) => match?.stacks[seat];
 
   return (
