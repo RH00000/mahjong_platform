@@ -14,6 +14,8 @@ interface Props {
   seats: LobbySeat[];
   /** Null for a v1 single-hand replay: no scoring then. */
   match: MatchView | null;
+  /** Shown in the footer: the connection is lost, or what the server said to the last thing I pressed. */
+  error?: string | null;
   timeLeftMs: number | null;
   /** See ClientState: a reconnect restarts the countdown. */
   joins?: number;
@@ -54,7 +56,7 @@ const Item = ({ r }: { r: Reason }) => {
 
 const signed = (n: number) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
 
-export const EndPanel = ({ view: v, seats, match, timeLeftMs, joins = 0, onReady, onStandings, controls, phone = false }: Props) => {
+export const EndPanel = ({ view: v, seats, match, error = null, timeLeftMs, joins = 0, onReady, onStandings, controls, phone = false }: Props) => {
   if (v.phase.kind !== 'over') return null;
   const { result, hands } = v.phase;
   const winner = result.winner;
@@ -142,14 +144,14 @@ export const EndPanel = ({ view: v, seats, match, timeLeftMs, joins = 0, onReady
         <footer className={s.foot}>
           {controls ?? (!match ? null : match.over ? (
             <>
-              <span className={s.note}>That was the last hand: someone has run out of 水.</span>
+              <span className={s.note} role="status">{error ?? 'That was the last hand: someone has run out of 水.'}</span>
               {/* autoFocus: Enter opens the standings */}
               <button className={s.cta} autoFocus onClick={onStandings}>See standings</button>
             </>
           ) : (
             <>
-              <span className={s.note}>
-                {next && `Next hand: ${next.banker === v.seat ? 'you bank' : `${nameOf(seats, next.banker)} banks`}, base ${next.base}.`}
+              <span className={s.note} role="status">
+                {error ?? (next && `Next hand: ${next.banker === v.seat ? 'you bank' : `${nameOf(seats, next.banker)} banks`}, base ${next.base}.`)}
               </span>
               {ready && <span className={s.ready}>{readyCount} / {ready.humans.length} ready</span>}
               {timeLeftMs !== null && <Countdown key={`${joins}-${timeLeftMs}`} ms={timeLeftMs} />}

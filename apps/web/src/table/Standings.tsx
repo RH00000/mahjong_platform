@@ -9,7 +9,7 @@ interface Props {
   you: Seat;
   seats: LobbySeat[];
   match: MatchView;
-  /** What the server said to the last thing I pressed. */
+  /** Shown in the footer: the connection is lost, or what the server said to the last thing I pressed. */
   error: string | null;
   onRematch: () => void;
   onLeave: () => void;

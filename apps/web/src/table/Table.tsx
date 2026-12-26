@@ -141,7 +141,7 @@ export const Table = ({ view: v, seq, joins = 0, seats, timeLeftMs, error, act, 
           <div className={s.overlay} style={{ '--k': k } as React.CSSProperties}>
             {standings && match?.over && !controls
               ? <Standings you={v.seat} seats={seats} match={match} error={error} onRematch={onReady} onLeave={onLeave} phone={phone} />
-              : <EndPanel joins={joins} view={v} seats={seats} match={match} timeLeftMs={timeLeftMs} onReady={onReady} onStandings={() => setStandings(true)} controls={controls} phone={phone} />}
+              : <EndPanel joins={joins} view={v} seats={seats} match={match} error={error} timeLeftMs={timeLeftMs} onReady={onReady} onStandings={() => setStandings(true)} controls={controls} phone={phone} />}
           </div>,
           document.body,
         )}

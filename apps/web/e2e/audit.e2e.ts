@@ -203,6 +203,16 @@ test('holding Enter on Next hand deals the hand, it does not throw a tile from i
 
 // ---- Connection -------------------------------------------------------------------------
 
+for (const [where, first] of [['on my turn', () => stateMsg(find(myTurn), 7)], ['between hands', () => stateMsg(find(handOver), 40)], ['in the lobby', () => lobby]] as const)
+  test(`the server is gone ${where}: the page says the connection is lost`, async ({ page }) => {
+    const f = await sit(page, first());
+    await expect(page.getByRole('button', { name: /^Rules/ })).toBeVisible();
+    f.up = false;
+    await f.drop();
+    await expect.poll(() => f.opened, 'it keeps trying').toBeGreaterThan(2);
+    await expect(page.getByText(/connect(ion|ing)/i).first(), 'DESIGN.md Voice: "Connection lost, reconnecting..."').toBeVisible({ timeout: 3000 });
+  });
+
 test('a resume refused for now ("too many connections") does not throw my seat away', async ({ page }) => {
   const f = await sit(page, stateMsg(find(myTurn), 7));
   await expect(page.getByLabel('Your hand')).toBeVisible();
