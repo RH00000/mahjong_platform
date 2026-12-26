@@ -114,6 +114,7 @@ Special wins, highest priority first when they clash at the start of the hand:
 **游金**: you have 5 complete sets plus 1 gold left, and the gold is your pair's missing half. So any tile you draw makes the pair.
 - To start it, discard the other half of the pair. You're now in 游金.
 - You can only win by self-draw. Since any draw completes the pair, your next draw wins, unless someone else wins first.
+- If a 吃/碰 or a gang breaks that shape (5 complete sets + the gold), 游金 ends, and a later self-draw win is an ordinary 自摸 (×2).
 - While in 游金 you can only win on your own draw: no discard win, no 抢杠. (抢杠 is scored like a self-draw, but it's still another player's tile.)
 - The engine should flag 游金 wins separately from normal self-draws, for scoring later.
 

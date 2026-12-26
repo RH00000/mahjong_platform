@@ -35,7 +35,7 @@ const serveHttp = async (req: IncomingMessage, res: ServerResponse, store: Store
     res.writeHead(status, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
     res.end(JSON.stringify(body));
   };
-  const path = new URL(req.url ?? '/', 'http://x').pathname;
+  const path = (req.url ?? '/').split('?')[0]!; // not `new URL`: it throws on a target like `//`, and one such request took the server down
   const id = /^\/games\/([^/]+)$/.exec(path)?.[1];
   try {
     if (req.method === 'GET' && path === '/stats') {
@@ -179,7 +179,8 @@ export const startServer = async ({
       },
       close: () => ws.close(),
     };
-    const err = (reason: string) => conn.send({ type: 'error', reason });
+    /** Straight to the socket, not `conn.send`: these aren't the room's answer to a join it may still be working on. */
+    const err = (reason: string) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'error', reason } satisfies ServerMsg)); };
 
     let tokens = RATE_BURST;
     let last = now();

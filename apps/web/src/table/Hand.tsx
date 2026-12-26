@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { PlayerView, TileId } from '@mahjong/engine';
 import { DRAW, MovingTile } from './motion';
 import { tileName } from '../tiles/faces';
@@ -20,6 +20,7 @@ export const Hand = ({ view, onDiscard, freshDraw = false }: Props) => {
   const myTurn = canDiscard.size > 0;
   // Selection starts on the drawn tile (or the rightmost one after a Pong/Chow).
   const [sel, setSel] = useState<TileId | null>(myTurn ? order.at(-1)! : null);
+  const hand = useRef<HTMLDivElement>(null);
 
   const discard = (id: TileId) => {
     if (!canDiscard.has(id)) return;
@@ -36,7 +37,11 @@ export const Hand = ({ view, onDiscard, freshDraw = false }: Props) => {
         const j = Math.min(order.length - 1, Math.max(0, i + (e.key === 'ArrowLeft' ? -1 : 1)));
         setSel(order[j]!);
       } else if (e.key === 'Enter' && sel !== null) {
-        e.preventDefault(); // stops the focused button from also clicking
+        if (e.repeat) return; // still held from "Next hand": this tile was never meant
+        // Enter on a button outside the hand (Win, Stay, close the Rules) presses that button.
+        const on = e.target instanceof Element && e.target.closest('button, a');
+        if (on && !hand.current?.contains(on)) return;
+        e.preventDefault(); // stops the focused tile from also clicking
         discard(sel);
       }
     };
@@ -59,7 +64,7 @@ export const Hand = ({ view, onDiscard, freshDraw = false }: Props) => {
   );
 
   return (
-    <div className={s.hand} aria-label="Your hand">
+    <div ref={hand} className={s.hand} aria-label="Your hand">
       {rest.map(tile)}
       {drawn !== null && <span className={s.drawnGap}>{tile(drawn)}</span>}
     </div>

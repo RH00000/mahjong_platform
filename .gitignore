@@ -18,3 +18,6 @@ loadtest/results/**/*.cpuprofile
 
 # Phase 12: the backup passphrase, kept locally (the real copy is the BACKUP_PASSPHRASE repo secret)
 backup passphrase.txt
+
+# Simulator: failing games, replayable with `pnpm simulate --replay <file>`
+packages/engine/sim/failures/

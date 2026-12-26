@@ -11,11 +11,19 @@ export type Report = (err: Error, fields: Record<string, unknown>) => void;
 
 const ERROR = 50;
 
+/** An ioredis error carries the whole command: a room's seat tokens and seed. Only its name is logged, and the reasons behind a failed transaction. */
+const errFields = (e: unknown): unknown => {
+  if (!(e instanceof Error)) return e;
+  const { command, previousErrors, ...rest } = pino.stdSerializers.err(e) as unknown as Record<string, unknown> & { command?: { name?: string }; previousErrors?: Error[] };
+  return { ...rest, ...(command && { command: command.name }), ...(previousErrors && { previousErrors: previousErrors.map((x) => x.message) }) };
+};
+
 /** Every line at `error` or `fatal` is also handed to `report`, with the Error it carries (or one made from its message). */
 export const makeLogger = (level: string, report?: Report, dest?: DestinationStream): Logger => {
   const pretty = !dest && process.stdout.isTTY && process.env.NODE_ENV !== 'production';
   const opts = {
     level,
+    serializers: { err: errFields },
     ...(pretty ? { transport: { target: 'pino-pretty' } } : {}),
     hooks: {
       logMethod(this: Logger, args: Parameters<Logger['info']>, method: Logger['info'], lvl: number) {

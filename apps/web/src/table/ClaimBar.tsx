@@ -79,6 +79,16 @@ export const ClaimBar = ({ view, timeLeftMs, note, act, touch = false }: Props) 
     return () => removeEventListener('keydown', onKey);
   });
 
+  // DESIGN.md: ← → pick, Enter confirms (the focused option's own click), Esc backs out. Stopped here, so the hand behind doesn't move too.
+  const onPickerKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      const to = e.key === 'ArrowLeft' ? 'previousElementSibling' : 'nextElementSibling';
+      (document.activeElement?.[to] as HTMLElement | null)?.focus();
+    } else if (!(e.key === 'Enter' && e.repeat)) return; // held since it opened the picker: not a choice
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
   const canDiscard = view.legal.some((a) => a.type === 'discard');
   const inWindow = view.phase.kind === 'claim' || view.phase.kind === 'opening';
   const message = note ?? (pressed && inWindow && !groups.length ? 'Waiting for others…' : canDiscard && !groups.length ? (touch ? 'Your turn · Tap a tile, tap again to discard' : 'Your turn · ← → select · Enter or click again to discard') : '');
@@ -86,9 +96,9 @@ export const ClaimBar = ({ view, timeLeftMs, note, act, touch = false }: Props) 
   return (
     <div className={s.bar}>
       {picking && (
-        <div className={s.picker} role="group" aria-label={`Choose a ${LABEL[picking.kind].en}`}>
+        <div className={s.picker} role="group" aria-label={`Choose a ${LABEL[picking.kind].en}`} onKeyDown={onPickerKey}>
           {picking.options.map((o, i) => (
-            <button key={i} className={s.option} onClick={() => send(picking.kind, o.action)}>
+            <button key={i} className={s.option} autoFocus={i === 0} onClick={() => send(picking.kind, o.action)}>
               <span className={s.optTiles}>{o.tiles.map((id, j) => <Tile key={j} id={id} />)}</span>
               <span className={s.k}>{i + 1}</span>
             </button>

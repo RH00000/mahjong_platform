@@ -80,7 +80,7 @@ const NAME_MAX = 20;
 
 const parseName = (x: unknown): string | null => {
   if (typeof x !== 'string') return null;
-  const n = x.trim();
+  const n = x.replace(/\0|[\ud800-\udfff]/gu, '').trim(); // NUL and half an emoji: Postgres refuses them, and with them the whole finished match
   return n.length >= 1 && n.length <= NAME_MAX ? n : null;
 };
 

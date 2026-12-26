@@ -9,6 +9,7 @@
     "bench": "pnpm --filter @mahjong/engine bench",
     "oracle": "node tools/oracle/run.mjs",
     "play": "pnpm --filter @mahjong/engine play",
+    "simulate": "pnpm --filter @mahjong/engine simulate",
     "test:e2e": "pnpm --filter @mahjong/web test:e2e",
     "loadtest": "pnpm --filter @mahjong/server loadtest",
     "visitors": "ssh -i ~/.ssh/oracle_mahjong ubuntu@129.146.171.97 \"cd mahjong && docker compose exec -T postgres psql -U mahjong -Atc 'select total from visits'\"",

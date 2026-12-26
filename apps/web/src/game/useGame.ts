@@ -2,12 +2,15 @@ import { useCallback, useEffect, useReducer, useRef } from 'react';
 import type { ClientAction, ClientMsg, ServerMsg } from '@mahjong/server/src/protocol';
 import { SERVER_URL } from '../config';
 import { rememberGame } from '../recent';
+import { session } from '../storage';
 import { initialState, reduce } from './state';
 
 const TOKEN_KEY = 'mahjong.token'; // sessionStorage: per tab, so two tabs are two players
 
 const RETRY_BASE_MS = 500;
 const RETRY_CAP_MS = 10_000;
+/** A connection that lasted this long was a real one: the next drop starts from the short waits again. */
+const STABLE_MS = 5000;
 /**
  * Phase 7: wait before reconnect attempt `attempt` (0 = the first retry). "Full jitter": anywhere from 0 to a
  * ceiling that doubles each failure, up to 10 s. After a server restart every client drops at once; the random
@@ -18,7 +21,7 @@ export const retryDelay = (attempt: number, random: () => number = Math.random):
 
 /** Owns the one WebSocket. Reconnects and resumes the seat if it drops. */
 export const useGame = (url: string = SERVER_URL) => {
-  const [state, dispatch] = useReducer(reduce, sessionStorage.getItem(TOKEN_KEY), initialState);
+  const [state, dispatch] = useReducer(reduce, session.get(TOKEN_KEY), initialState);
   const ws = useRef<WebSocket | null>(null);
   const token = useRef(state.token);
   token.current = state.token;
@@ -26,8 +29,8 @@ export const useGame = (url: string = SERVER_URL) => {
   const leaving = useRef(false);
 
   useEffect(() => {
-    if (state.token) sessionStorage.setItem(TOKEN_KEY, state.token);
-    else sessionStorage.removeItem(TOKEN_KEY);
+    if (state.token) session.set(TOKEN_KEY, state.token);
+    else session.remove(TOKEN_KEY);
   }, [state.token]);
 
   const { match, seats } = state;
@@ -40,13 +43,14 @@ export const useGame = (url: string = SERVER_URL) => {
     let stopped = false;
     let replaced = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
-    let attempt = 0; // failed tries since the last open
+    let attempt = 0; // failed tries since the last connection that lasted
     const connect = () => {
       dispatch({ type: 'connecting' });
       const sock = new WebSocket(url);
       ws.current = sock;
+      let openedAt = Infinity;
       sock.onopen = () => {
-        attempt = 0;
+        openedAt = performance.now();
         dispatch({ type: 'open' });
         if (token.current) {
           sock.send(JSON.stringify({ type: 'resume', token: token.current } satisfies ClientMsg));
@@ -59,7 +63,9 @@ export const useGame = (url: string = SERVER_URL) => {
         dispatch(m);
       };
       sock.onclose = () => {
+        if (ws.current !== sock) return; // an old socket, done closing only after its replacement opened
         dispatch({ type: 'closed' });
+        if (performance.now() - openedAt > STABLE_MS) attempt = 0;
         if (stopped || replaced) return; // replaced: reconnecting would take the seat back from the other tab
         retry = setTimeout(connect, leaving.current ? 0 : retryDelay(attempt++));
         leaving.current = false;

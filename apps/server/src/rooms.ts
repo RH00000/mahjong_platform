@@ -49,12 +49,17 @@ export class RoomManager {
     return room;
   }
 
-  /** After a restart: brings back the games Redis kept. */
+  /** After a restart: brings back the games Redis kept. One that no longer replays (a rule changed since) is skipped and stays in Redis: it mustn't stop the others, or the server. */
   restore(games: LiveGame[]): void {
     for (const g of games) {
       const room = new Room(g.code, this.timings, this.hooks, g.seed, this.store);
+      try {
+        room.restore(g);
+      } catch (err) {
+        this.log.error({ err, room: g.code }, 'stored match not restored');
+        continue;
+      }
       this.rooms.set(g.code, room);
-      room.restore(g);
     }
   }
 

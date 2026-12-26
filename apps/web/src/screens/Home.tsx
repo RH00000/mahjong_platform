@@ -1,5 +1,6 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { recentGames, type RecentGame } from '../recent';
+import { local } from '../storage';
 import { Tile } from '../tiles/Tile';
 import { RulesDrawer } from '../rules/RulesDrawer';
 import s from './Home.module.css';
@@ -44,12 +45,12 @@ interface Props {
 }
 
 export const Home = ({ ready, busy, error, create, join }: Props) => {
-  const [name, setName] = useState(() => localStorage.getItem(NAME_KEY) ?? '');
+  const [name, setName] = useState(() => local.get(NAME_KEY) ?? '');
   const [invite] = useState(invitedTo);
   const [code, setCode] = useState(invite);
   const n = name.trim();
   const go = () => {
-    localStorage.setItem(NAME_KEY, n);
+    local.set(NAME_KEY, n);
     if (invite) history.replaceState(null, '', location.pathname); // used up: Home shouldn't offer this room again after the match
   };
   const can = ready && !busy;
@@ -104,7 +105,7 @@ export const Home = ({ ready, busy, error, create, join }: Props) => {
             onChange={(e) => (setCode(cleanCode(e.target.value)), setMissing(null))} />
           <button type="submit" className={s.join} disabled={!can}>Join</button>
         </div>
-        <p id="form-status" className={s.status} role="status">{!ready ? 'Connecting to the server…' : missing === 'code' ? 'Enter the 5-character room code' : error ?? (invite && code === invite && (n ? 'Press Join to enter this room' : 'Enter your name to join this room'))}</p>
+        <p id="form-status" className={s.status} role="status">{!ready ? 'Connecting to the server…' : busy ? 'Waiting for the server…' : missing === 'code' ? 'Enter the 5-character room code' : error ?? (invite && code === invite && (n ? 'Press Join to enter this room' : 'Enter your name to join this room'))}</p>
       </form>
 
       <Recent />

@@ -59,8 +59,15 @@ export interface RoomHooks {
 }
 
 type Timer = ReturnType<typeof setTimeout>;
+/** A move the bot will make. An object, so a queued one can tell it was replaced meanwhile. */
+interface Due { timer?: Timer }
 
 const SEATS: Seat[] = [0, 1, 2, 3];
+/** How long after a failed save it's tried again. */
+const SAVE_RETRY_MS = 3000;
+const CLOSED: ServerMsg = { type: 'error', reason: 'this room has closed' };
+const NOT_STARTED = "couldn't start the match, try again";
+const newSeed = (): string => randomBytes(16).toString('hex');
 
 /** Another seat's 暗杠 hides its tile. Everything else in an event is public. */
 const eventFor = (ev: GameEvent | null, seat: Seat): GameEvent | null =>
@@ -78,13 +85,13 @@ export class Room {
   private outcomes: HandOutcome[] = [];
   /** Each hand's actions, for Postgres. */
   private hands: Action[][] = [];
-  /** Matches started in this room, so a rematch gets its own seed. */
+  /** Matches started in this room. */
   private matchNo = 0;
   /** Goes up at every new decision point; a client must echo the one it acted on. Counts from 1 in each match. */
   private seq = 0;
   private tail: Promise<void> = Promise.resolve();
-  private decisionTimers = new Map<Seat, Timer>();
-  /** When each deciding seat's clock runs out (server clock), so a state can say how long is left. */
+  private decisionTimers = new Map<Seat, Due>();
+  /** When each deciding seat's time as a human runs out (`performance.now`, so setting the server's date can't move it). Set once per decision: dropping and coming back never moves it. */
   private deadlines = new Map<Seat, number>();
   private leaveTimers = new Map<SeatInfo, Timer>();
   /** Between hands and after the match: who pressed ready. Null while a hand is being played. */
@@ -93,7 +100,12 @@ export class Room {
   private readyAt: number | null = null;
   private readyTimer: Timer | null = null;
   private overTimer: Timer | null = null;
+  /** The match is over but not in Postgres yet. A rematch waits for it: starting one overwrites the only copy, in Redis. */
+  private unsaved = false;
+  private saveTimer: Timer | null = null;
   private closed = false;
+  /** Closed by a server shutdown: the game is still in Redis, so nobody is told the room is gone. */
+  private stopping = false;
   /** A stored match (seeded, with a store): its id and every action so far, all hands in one list. */
   private log: { id: string; seed: string; actions: Action[] } | null = null;
   /** Nobody is connected mid-match (all dropped, or a restart): nothing moves until a player is back, or `pauseTimer` runs out. */
@@ -107,7 +119,7 @@ export class Room {
     private readonly timings: Timings,
     private readonly hooks: RoomHooks,
     /** A seed, or (tests only) a hand-built first hand for deals seeded play never reaches; those aren't stored. */
-    private readonly game: string | GameState = randomBytes(16).toString('hex'),
+    private readonly game: string | GameState = newSeed(),
     private readonly store: Store | null = null,
   ) {}
 
@@ -129,7 +141,7 @@ export class Room {
       this.hooks.onJoin(token, this);
       conn.send({ type: 'joined', code: this.code, token });
       return this.startIfFull();
-    });
+    }, () => conn.send({ type: 'error', reason: 'no room with that code' }));
   }
 
   resume(token: string, conn: Conn): void {
@@ -148,8 +160,10 @@ export class Room {
       if (!this.state) return this.startIfFull();
       if (this.paused) this.unpause(); // clocks first, so the state below carries the time left
       if (this.ready) return this.broadcast(null); // everyone's "n / m ready" counts one more human
-      this.sendState(this.seats.indexOf(info) as Seat, null);
-    });
+      const seat = this.seats.indexOf(info) as Seat;
+      this.schedule(seat); // back before the bot moved: the time left is theirs again
+      this.sendState(seat, null);
+    }, () => conn.send({ type: 'error', reason: 'unknown token' }));
   }
 
   fillBots(conn: Conn): void {
@@ -158,7 +172,7 @@ export class Room {
       if (this.state) return conn.send({ type: 'error', reason: 'the match has already started' });
       while (this.seats.length < 4) this.seats.push({ name: 'bot', token: null, conn: null });
       return this.start();
-    });
+    }, () => conn.send(CLOSED));
   }
 
   act(conn: Conn, seq: number, action: ClientAction): void {
@@ -171,7 +185,7 @@ export class Room {
       const seat = this.seats.indexOf(info) as Seat;
       const reason = await this.commit({ ...action, seat } as Action, queuedAt);
       if (reason) conn.send({ type: 'error', reason });
-    });
+    }, () => conn.send(CLOSED));
   }
 
   /** Phase 10: between hands, ready for the next one; after the match, ready for a rematch. */
@@ -182,7 +196,7 @@ export class Room {
       if (!this.ready || this.paused) return conn.send({ type: 'error', reason: 'nothing to be ready for' });
       this.ready.add(this.seats.indexOf(info) as Seat);
       if (!(await this.checkReady())) this.broadcast(null);
-    });
+    }, () => conn.send(CLOSED));
   }
 
   /**
@@ -190,6 +204,7 @@ export class Room {
    * seats' tokens. Called before the server listens, so no player can be in the way.
    */
   restore(saved: LiveGame): void {
+    const r = replayMatch(saved.seed, saved.actions); // first: it throws on a log that doesn't replay, and nothing is registered yet
     this.seats = saved.seats.map((s) => ({ ...s, conn: null }));
     for (const [i, s] of this.seats.entries()) {
       if (!s.token) continue;
@@ -197,7 +212,6 @@ export class Room {
       this.tokens.add(s.token);
       this.hooks.onJoin(s.token, this);
     }
-    const r = replayMatch(saved.seed, saved.actions);
     this.match = r.match;
     this.outcomes = r.hands.flatMap((h) => (h.outcome ? [h.outcome] : []));
     this.hands = r.hands.map((h) => h.actions);
@@ -215,7 +229,7 @@ export class Room {
 
   /** Server shutdown: stop every timer and take no more jobs. A stored match stays in Redis for the next start. */
   stop(): Promise<void> {
-    this.closed = true;
+    this.closed = this.stopping = true;
     this.clearTimers();
     return this.tail;
   }
@@ -232,7 +246,7 @@ export class Room {
       else if (this.ready) {
         // One fewer human to wait for: the others may all be ready now.
         if (!(await this.checkReady())) this.broadcast(null);
-      } else this.schedule(this.seats.indexOf(info) as Seat); // the bot takes over right away
+      } else this.schedule(this.seats.indexOf(info) as Seat); // the bot takes over
     });
   }
 
@@ -245,10 +259,10 @@ export class Room {
 
   // ---- Inside the queue -----------------------------------------------------------
 
-  /** Returning fn's promise is what makes the next job wait for an async one (Phase 6 storage). */
-  private enqueue(fn: () => void | Promise<void>): void {
+  /** Returning fn's promise is what makes the next job wait for an async one (Phase 6 storage). `ifClosed`: the answer to a player whose message found the room closed. */
+  private enqueue(fn: () => void | Promise<void>, ifClosed?: () => void): void {
     this.tail = this.tail
-      .then(() => (this.closed ? undefined : fn()))
+      .then(() => (!this.closed ? fn() : this.stopping ? undefined : ifClosed?.()))
       .catch((err: unknown) => this.hooks.log.error({ err, room: this.code }, 'room job failed'));
   }
 
@@ -266,29 +280,44 @@ export class Room {
     this.sendLobby();
   }
 
-  private start(): Promise<void> {
-    for (const info of this.seats) this.clearLeave(info);
-    return this.startMatch();
+  private async start(): Promise<void> {
+    if (await this.startMatch()) {
+      for (const info of this.seats) this.clearLeave(info);
+      return;
+    }
+    this.seats = this.seats.filter((s) => s.token); // the bots `fillBots` just added: still a lobby
+    this.sendLobby();
+    this.tellAll(NOT_STARTED);
   }
 
-  /** A new match: the room's seed for the first, `${seed}#n` for a rematch. */
-  private async startMatch(): Promise<void> {
+  private tellAll(reason: string): void {
+    for (const s of this.seats) s.conn?.send({ type: 'error', reason });
+  }
+
+  /** A new match: the room's seed for the first, a fresh random one for a rematch. The first is public once it's over (GET /games/:id), so nothing may follow from it. False (and nothing changed) if it couldn't be saved. */
+  private async startMatch(): Promise<boolean> {
     const g = this.game;
     const rigged = typeof g === 'string' || this.matchNo > 0 ? null : g;
-    const base = typeof g === 'string' ? g : 'rigged';
-    const seed = this.matchNo ? `${base}#${this.matchNo}` : base;
+    const seed = this.matchNo ? newSeed() : typeof g === 'string' ? g : 'rigged';
+    if (this.store && typeof g === 'string') {
+      const id = randomUUID();
+      try {
+        await this.store.start({ code: this.code, id, seed, seats: this.seats.map(({ name, token }) => ({ name, token })) });
+      } catch (err) {
+        this.hooks.log.error({ err, room: this.code }, 'room job failed');
+        return false;
+      }
+      this.log = { id, seed, actions: [] };
+    }
     this.matchNo++;
     if (this.overTimer) clearTimeout(this.overTimer);
     this.overTimer = null;
-    if (this.store && typeof g === 'string') {
-      this.log = { id: randomUUID(), seed, actions: [] };
-      await this.store.start({ code: this.code, id: this.log.id, seed, seats: this.seats.map(({ name, token }) => ({ name, token })) });
-    }
     this.match = rigged ? { ...startMatch(seed), banker: rigged.banker } : startMatch(seed);
     this.outcomes = [];
     this.hands = [];
     this.seq = 0;
     this.deal(rigged);
+    return true;
   }
 
   private deal(rigged: GameState | null = null): void {
@@ -306,7 +335,7 @@ export class Room {
     const s = step(this.state!, action);
     if (!s.ok) return s.reason;
     if (this.log) {
-      await this.store!.append(this.code, action); // saved before anyone sees it: a restart never forgets a move a player saw
+      await this.store!.append(this.code, action, this.log.actions.length); // saved before anyone sees it: a restart never forgets a move a player saw
       this.log.actions.push(action);
     }
     this.hands.at(-1)!.push(action);
@@ -333,24 +362,33 @@ export class Room {
   }
 
   private newDecisionPoint(): void {
-    for (const t of this.decisionTimers.values()) clearTimeout(t);
-    this.decisionTimers.clear();
-    this.deadlines.clear();
+    this.clearDecisions();
     const deciding = new Set(legalActions(this.state!).map((a) => a.seat));
-    for (const s of deciding) this.schedule(s);
+    const end = performance.now() + (this.state!.phase.kind === 'turn' ? this.timings.turnMs : this.timings.windowMs);
+    for (const s of deciding) {
+      this.deadlines.set(s, end);
+      this.schedule(s);
+    }
   }
 
-  /** Starts seat `s`'s clock: a human (or one awaited after a restart) gets the full timer, a bot (or a dropped human) the bot delay. */
+  /** (Re)starts the wait for seat `s`'s decision, if it has one: a human (or one awaited after a restart) has until the deadline, a bot (or a dropped human) the bot delay, but never past it. */
   private schedule(s: Seat): void {
-    this.clearDecision(s);
+    const end = this.deadlines.get(s);
+    if (end === undefined) return;
+    const left = Math.max(0, end - performance.now());
     const human = this.seats[s]!.conn !== null || this.awaited.has(s);
-    const ms = human
-      ? this.state!.phase.kind === 'turn' ? this.timings.turnMs : this.timings.windowMs
-      : this.humans().length ? this.timings.botMs : 0; // nobody watching: finish at once
+    this.moveIn(s, human ? left : this.humans().length ? Math.min(left, this.timings.botMs) : 0); // nobody watching: finish at once
+  }
+
+  private moveIn(s: Seat, ms: number): void {
+    clearTimeout(this.decisionTimers.get(s)?.timer);
+    const due: Due = {};
+    this.decisionTimers.set(s, due);
     const seq = this.seq;
-    this.deadlines.set(s, Date.now() + ms);
-    if (ms === 0) return this.enqueue(() => this.botMove(s, seq));
-    this.decisionTimers.set(s, setTimeout(() => this.enqueue(() => this.botMove(s, seq)), ms));
+    // Replaced while it waited in the queue (its player came back first): not the bot's move any more.
+    const move = () => this.enqueue(() => (this.decisionTimers.get(s) === due ? this.botMove(s, seq) : undefined));
+    if (ms === 0) move();
+    else due.timer = setTimeout(move, ms);
   }
 
   /** On a bot's turn or a human's timeout, the bot picks from that seat's own view. */
@@ -359,14 +397,20 @@ export class Room {
     const v = viewFor(this.state, s);
     if (v.legal.length === 0) return;
     this.awaited.delete(s); // their clock ran out: from now on an ordinary dropped seat
-    const reason = await this.commit(chooseAction(v));
+    let reason: string | null;
+    try {
+      reason = await this.commit(chooseAction(v));
+    } catch (err) {
+      // Not saved, so not played, and this seat's timer is spent: without a new one the table would stand still for good.
+      if (seq === this.seq && !this.closed) this.moveIn(s, SAVE_RETRY_MS);
+      throw err;
+    }
     if (reason) throw new Error(`bot made an illegal move: ${reason}`); // can't happen: it picks from v.legal
   }
 
   /** Without this, the bots would finish the match before anyone is back: they don't wait when nobody is watching. */
   private pause(): void {
     this.clearTimers();
-    this.deadlines.clear();
     this.paused = true;
     this.pauseTimer = setTimeout(() => this.enqueue(() => this.unpause()), this.timings.overGraceMs);
   }
@@ -385,15 +429,16 @@ export class Room {
 
   /** The hand just ended: a ready-up for the next hand, or (match over) for a rematch, which has no clock. */
   private openReady(): void {
-    for (const t of this.decisionTimers.values()) clearTimeout(t);
-    this.decisionTimers.clear();
-    this.deadlines.clear();
+    this.clearDecisions();
     this.ready = new Set();
     if (this.match!.over) {
-      this.overTimer = setTimeout(() => this.enqueue(() => this.close()), this.timings.overGraceMs);
+      this.unsaved = this.log !== null;
+      this.overTimer = setTimeout(() => this.enqueue(() => {
+        if (this.overTimer) this.close(); // null: a rematch started while this was waiting in the queue
+      }), this.timings.overGraceMs);
       return;
     }
-    this.readyAt = Date.now() + this.timings.nextHandMs;
+    this.readyAt = performance.now() + this.timings.nextHandMs;
     this.readyTimer = setTimeout(() => this.enqueue(() => {
       if (this.ready && !this.match!.over) this.deal(); // a pause clears `ready`
     }), this.timings.nextHandMs);
@@ -401,23 +446,38 @@ export class Room {
 
   /** After the broadcast of a hand's end: the match goes to Postgres if it's over, then the ready-up may already be complete. */
   private async afterHand(): Promise<void> {
-    if (this.match!.over && this.log) {
-      const { id, seed } = this.log;
+    if (this.unsaved) {
+      const { id, seed } = this.log!;
       const players = this.publicSeats().map(({ name, bot }) => ({ name, bot }));
-      await this.store!.finish({ id, code: this.code, seed, players, hands: this.hands, stacks: this.match!.stacks });
+      try {
+        await this.store!.finish({ id, code: this.code, seed, players, hands: this.hands, stacks: this.match!.stacks });
+      } catch (err) {
+        // Tried again until the room closes; after that the next server start saves it from Redis.
+        if (!this.closed) this.saveTimer = setTimeout(() => this.enqueue(() => this.afterHand()), SAVE_RETRY_MS);
+        throw err;
+      }
+      this.unsaved = false;
       this.hooks.log.info({ room: this.code, id, hands: this.hands.length, players: players.map((p) => p.name) }, 'match finished');
     }
     await this.checkReady();
   }
 
-  /** Deals (or starts the rematch) once every connected human is ready. Nobody connected: the bots go on, and an over match closes. True if it moved on. */
+  /** Deals (or starts the rematch) once every connected human is ready. Nobody connected: the bots go on, and an over match closes. True if everyone has been told what came of it. */
   private async checkReady(): Promise<boolean> {
     if (!this.ready || this.paused) return false;
     const humans = this.humans();
     if (this.match!.over) {
-      if (!humans.length) return this.close(), true;
+      if (!humans.length && !this.unsaved) return this.close(), true;
       if (!humans.every((s) => this.ready!.has(s))) return false;
-      await this.startMatch();
+      if (this.unsaved) { // `afterHand` comes back here once it's saved
+        this.broadcast(null);
+        this.tellAll('saving the last match, the rematch starts when it is done');
+        return true;
+      }
+      if (await this.startMatch()) return true;
+      this.ready.clear(); // press Rematch again
+      this.broadcast(null);
+      this.tellAll(NOT_STARTED);
       return true;
     }
     if (!humans.every((s) => this.ready!.has(s))) return false;
@@ -437,15 +497,17 @@ export class Room {
     if (this.closed) return;
     this.closed = true;
     this.clearTimers();
+    if (this.state) this.broadcast(null); // whoever is still on the standings sees there's no rematch to wait for (`ready` is null)
     this.hooks.onClose(this);
   }
 
   private clearTimers(): void {
-    for (const t of this.decisionTimers.values()) clearTimeout(t);
+    this.clearDecisions();
     for (const t of this.leaveTimers.values()) clearTimeout(t);
     this.clearReady();
     if (this.overTimer) clearTimeout(this.overTimer);
     if (this.pauseTimer) clearTimeout(this.pauseTimer);
+    if (this.saveTimer) clearTimeout(this.saveTimer);
   }
 
   private clearReady(): void {
@@ -456,10 +518,15 @@ export class Room {
   }
 
   private clearDecision(s: Seat): void {
-    const t = this.decisionTimers.get(s);
-    if (t) clearTimeout(t);
+    clearTimeout(this.decisionTimers.get(s)?.timer);
     this.decisionTimers.delete(s);
     this.deadlines.delete(s);
+  }
+
+  private clearDecisions(): void {
+    for (const { timer } of this.decisionTimers.values()) clearTimeout(timer);
+    this.decisionTimers.clear();
+    this.deadlines.clear();
   }
 
   private clearLeave(info: SeatInfo): void {
@@ -483,7 +550,7 @@ export class Room {
   private sendState(s: Seat, event: GameEvent | null, match = this.matchView()): void {
     // Between hands the clock is the deal's, for every human who hasn't pressed ready.
     const d = this.ready ? (this.readyAt !== null && !this.ready.has(s) ? this.readyAt : undefined) : this.deadlines.get(s);
-    const timeLeftMs = d === undefined ? null : Math.max(0, d - Date.now());
+    const timeLeftMs = d === undefined ? null : Math.max(0, Math.round(d - performance.now()));
     this.seats[s]!.conn?.send({ type: 'state', seq: this.seq, view: viewFor(this.state!, s), event, seats: this.publicSeats(), timeLeftMs, match });
   }
 
