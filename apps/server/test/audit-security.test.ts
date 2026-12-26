@@ -185,6 +185,27 @@ const rawClient = async (port: number, msgs: unknown[]) => {
   return { gone: () => new Promise<void>((r) => { sock.once('close', () => r()); sock.destroy(); }) };
 };
 
+describe('names', () => {
+  // The name is refused, or the match is saved: never accepted and then lost.
+  it.each([['a normal one', 'Ann'], ['a NUL character', 'A\u0000'], ['half an emoji', 'A\ud83d']])('%s does not stop the match from being saved', async (_, name) => {
+    const s = await boot({ newSeed: () => 'names-1', timings: { overGraceMs: 600_000 } });
+    const good = await connect(s.port);
+    good.send({ type: 'create', name: 'Good' });
+    const j = await good.waitFor((m) => m.type === 'joined');
+    if (j.type !== 'joined') throw new Error('unreachable');
+    const bad = await connect(s.port);
+    bad.send({ type: 'join', code: j.code, name });
+    const r = await bad.waitFor((m) => m.type === 'joined' || m.type === 'error');
+    if (r.type === 'error') return; // refused at the door: fine
+    good.send({ type: 'fillBots' });
+    await Promise.all([good, bad].map((c) => c.waitFor((m) => m.type === 'state')));
+    await playOut([good, bad]);
+    await s.rooms.get(j.code)!.idle();
+    const { status } = await game(s.port, good.states().at(-1)!.match.id!);
+    expect({ replay: status, leftInRedis: (await store.live()).length }).toEqual({ replay: 200, leftInRedis: 0 });
+  });
+});
+
 /** The real `pnpm start`, on a free port, without Sentry. */
 const startMain = async () => {
   const p = spawn(process.execPath, ['--import', 'tsx', 'src/main.ts'], {
