@@ -11,6 +11,7 @@
     "play": "pnpm --filter @mahjong/engine play",
     "test:e2e": "pnpm --filter @mahjong/web test:e2e",
     "loadtest": "pnpm --filter @mahjong/server loadtest",
-    "visitors": "ssh -i ~/.ssh/oracle_mahjong ubuntu@129.146.171.97 \"cd mahjong && docker compose exec -T postgres psql -U mahjong -Atc 'select total from visits'\""
+    "visitors": "ssh -i ~/.ssh/oracle_mahjong ubuntu@129.146.171.97 \"cd mahjong && docker compose exec -T postgres psql -U mahjong -Atc 'select total from visits'\"",
+    "online": "ssh -i ~/.ssh/oracle_mahjong ubuntu@129.146.171.97 \"cd mahjong; echo people:; docker compose exec -T server cat /proc/net/tcp /proc/net/tcp6 | grep -ci ':0BB8 [0-9A-F]*:[0-9A-F]* 01'; echo matches:; docker compose exec -T redis redis-cli --scan --pattern 'room:*' | grep -vc actions; true\""
   }
 }
