@@ -11,5 +11,5 @@ Routine calls made without asking. Push back on any of them. The project's own d
 - **A failing game is saved as wall + dice + moves,** so it replays even after the bots or rigs change. The seed alone also replays it on the same code.
 - **"Shortest failing case"** means the shortest failing game out of each group, then a hand-built position in `test/sim-regressions.test.ts` with only the moves that matter.
 - **An empty wall during a replacement ends the hand as a draw game.** The rules don't cover it and the engine crashed there, so something had to happen (Q2 in `RULES.md`).
-- **游金 ends when its shape breaks.** I took "you have 5 complete sets plus 1 gold left" as the definition (Q8 in `RULES.md`).
+- **游金 ends when its shape breaks.** I took "you have 5 complete sets plus 1 gold left" as the definition. Richard confirmed it (Y5 in `RULES.md`).
 - **`packages/engine/tsconfig.test.json` now covers `sim/`,** so `pnpm typecheck` checks the simulator.

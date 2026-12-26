@@ -82,7 +82,7 @@ Written from `docs/rules.md`, the engine code and the existing tests. `docs/rule
 - **Y2.** A player enters 游金 by a discard that leaves that shape. (Q7)
 - **Y3.** In 游金 they can't win on another player's tile. They may still call it.
 - **Y4.** A win on their own draw while in 游金 is a 游金 win, not a 自摸.
-- **Y5.** 游金 is the shape. When a discard, a call or a gang breaks the shape, they are no longer in 游金. A gang that keeps it keeps 游金. (Q8)
+- **Y5.** 游金 is the shape. When a discard, a call or a gang breaks the shape, 游金 ends, and a later self-draw win is an ordinary 自摸 (×2). A gang that keeps the shape keeps 游金. (Settled by Richard; was Q8.)
 
 ## Scoring (X)
 
@@ -113,6 +113,5 @@ None of these block the simulator. Each one says what the engine does now, and t
 - **Q5. Banker gangs first.** The rules give the banker 抢金 "with their first discard". The engine takes it away if they declare a 暗杠 before that discard. Should it survive the gang?
 - **Q6. Three golds and a complete hand on a last turn.** The engine calls it 自摸 (×2) even though 三金倒 would be ×3. The priority list only covers the start of the hand. Which one should it be?
 - **Q7. The 游金 shape without a discard.** You can get to 5 sets + a gold by a 暗杠, or be dealt it and pass the 抢金. The next draw wins, but as 自摸 ×2, because the rule says 游金 starts with a discard. Right?
-- **Q8. Losing 游金.** The rules never say 游金 can end. I read it as the shape: a 吃/碰, or a gang that uses a tile from a run, breaks it, and a later win is a 自摸 ×2. Agreed?
 - **Q9. A second skip.** You skip a win, then before your next turn 碰 another tile that would also have completed your hand. You weren't allowed to win on it, so the engine says this call didn't cause a skip and the new turn clears the old one. Right?
 - **Q10. Discarding what you just called.** After 碰 5万 you may discard the 4th 5万, and after 吃 with 3-4 on a 5 you may discard a 2 or 5. The rules don't forbid it. Does your table?

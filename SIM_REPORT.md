@@ -73,9 +73,8 @@ Each one has a test in `packages/engine/test/sim-regressions.test.ts` that faile
 
 ## Open questions
 
-Ten, in `RULES.md`. The ones that change what a hand pays or who can win:
+Nine, in `RULES.md`. (Q8 is settled: 游金 ends when its shape breaks, as the second fix does.) The ones that change what a hand pays or who can win:
 - **Q6:** 3 golds and a complete hand on a last turn counts as 自摸 ×2, not 三金倒 ×3.
-- **Q8:** does breaking the shape end 游金? The second fix assumes yes.
 - **Q4:** a player with both 三金倒 and 抢金 is only offered 三金倒, which pays less.
 - **Q5:** the banker loses 抢金 by declaring a gang first.
 - **Q2:** an empty wall is a draw game. The third fix assumes yes.
