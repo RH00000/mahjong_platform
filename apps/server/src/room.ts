@@ -6,7 +6,7 @@
  */
 import { randomBytes, randomUUID } from 'node:crypto';
 import {
-  chooseAction, dealHand, finishHand, legalActions, startMatch, viewFor,
+  SEED_PREFIX, chooseAction, dealHand, finishHand, legalActions, startMatch, viewFor,
   type Action, type GameState, type HandOutcome, type Match, type Seat,
 } from '@mahjong/engine';
 import type { Logger } from './log.js';
@@ -67,7 +67,7 @@ const SEATS: Seat[] = [0, 1, 2, 3];
 const SAVE_RETRY_MS = 3000;
 const CLOSED: ServerMsg = { type: 'error', reason: 'this room has closed' };
 const NOT_STARTED = "couldn't start the match, try again";
-const newSeed = (): string => randomBytes(16).toString('hex');
+const newSeed = (): string => SEED_PREFIX + randomBytes(16).toString('hex');
 
 /** Another seat's 暗杠 hides its tile. Everything else in an event is public. */
 const eventFor = (ev: GameEvent | null, seat: Seat): GameEvent | null =>

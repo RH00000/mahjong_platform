@@ -5,9 +5,18 @@
 import { startGame, type GameState } from './game.js';
 import { scoreHand, type HandScore } from './score.js';
 import { nextSeat, setup, type Config, type Seat } from './setup.js';
-import { createRng } from './tiles.js';
+import { createRng, createSecureRng, type Rng } from './tiles.js';
 
 export const START_STACK = 100;
+
+/**
+ * How a match seed says which generator deals it. New matches start with this and use `createSecureRng`. Seeds without
+ * it are older and keep `createRng`, or their stored replays would deal other tiles.
+ */
+export const SEED_PREFIX = 's2:';
+
+const rngFor = (matchSeed: string, seed: string): Pick<Rng, 'nextInt'> =>
+  matchSeed.startsWith(SEED_PREFIX) ? createSecureRng(seed) : createRng(seed);
 
 export interface Match {
   seed: string;
@@ -32,7 +41,7 @@ export interface HandOutcome {
 export const startMatch = (seed: string): Match => ({
   seed,
   hands: 0,
-  banker: createRng(`banker-${seed}`).nextInt(4) as Seat,
+  banker: rngFor(seed, `banker-${seed}`).nextInt(4) as Seat,
   bankerStreak: 1,
   stacks: [START_STACK, START_STACK, START_STACK, START_STACK],
   over: false,
@@ -40,9 +49,12 @@ export const startMatch = (seed: string): Match => ({
 
 export const handSeed = (m: Match): string => `${m.seed}/${m.hands}`;
 
+/** What deals the match's next hand. */
+export const handRng = (m: Match): Pick<Rng, 'nextInt'> => rngFor(m.seed, handSeed(m));
+
 export const dealHand = (m: Match, cfg: Partial<Config> = {}): GameState => {
   if (m.over) throw new Error('dealHand: match is over');
-  return startGame(setup(createRng(handSeed(m)), m.banker, cfg));
+  return startGame(setup(handRng(m), m.banker, cfg));
 };
 
 /** Score the finished hand, pay it out (capped at each loser's stack), then rotate the banker. */

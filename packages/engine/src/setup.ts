@@ -32,7 +32,7 @@ const BAI: TileType = 31;
 export const nextSeat = (s: Seat): Seat => ((s + 1) % 4) as Seat;
 
 /** Shuffle, deal 17/16 from the head, replace flowers from the tail, roll the dice, open the gold. */
-export const setup = (rng: Rng, banker: Seat, cfg: Partial<Config> = {}): Deal => {
+export const setup = (rng: Pick<Rng, 'nextInt'>, banker: Seat, cfg: Partial<Config> = {}): Deal => {
   // Seat is compile-time only; a banker from JSON can be anything at runtime.
   if (![0, 1, 2, 3].includes(banker)) throw new RangeError(`setup: bad banker ${banker}`);
   const wall = buildWall(shuffledWall(rng));

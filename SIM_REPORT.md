@@ -64,7 +64,7 @@ Each one has a test in `packages/engine/test/sim-regressions.test.ts` that faile
 
 ## Also found, not changed
 
-**A cheater could work out the wall.** Every hand is dealt from only 32 bits of seed, so a player could try all 4 billion walls against their own hand and learn everyone's tiles. Because of how the seed is hashed, one cracked hand gives away the rest of the match. Nobody has built this attack. Fixing it changes how seeds deal, so old games would need the old path kept.
+**A cheater could work out the wall (fixed 2026-12-26: new matches have an `s2:` seed and deal with SHA-256).** At the time of this report, every hand was dealt from only 32 bits of seed, so a player could try all 4 billion walls against their own hand and learn everyone's tiles. Because of how the seed is hashed, one cracked hand gives away the rest of the match. Nobody has built this attack. Fixing it changes how seeds deal, so old games would need the old path kept.
 
 ## Limits
 

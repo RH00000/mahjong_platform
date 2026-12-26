@@ -67,7 +67,7 @@ It hung when a kill landed between the end of a match and its save. The restarte
 
 ## For sim (rules engine)
 
-**The deal comes from a 32-bit hash of the seed.** A player's opening view identifies it by brute force (a skeptic measured about 12.5 minutes on one core), and FNV-1a runs backwards, so one cracked hand gives every later hand of the match. The random rematch seed doesn't fix this. Failing test: security `one player's opening view does not give away the next hand` (shared notes folder). Changing the hash changes every deal, so stored replays need a rules version. Richard's decision.
+**Fixed after the merge (2026-12-26): the deal came from a 32-bit hash of the seed.** New matches have an `s2:` seed and deal with SHA-256; older seeds keep the old generator so their replays work (`packages/engine/test/seeds.test.ts`). What was found: a player's opening view identifies it by brute force (a skeptic measured about 12.5 minutes on one core), and FNV-1a runs backwards, so one cracked hand gives every later hand of the match. The random rematch seed doesn't fix this. Failing test: security `one player's opening view does not give away the next hand` (shared notes folder). Changing the hash changes every deal, so stored replays need a rules version. Richard's decision.
 
 ## Not tested
 

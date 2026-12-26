@@ -105,6 +105,27 @@ describe('hidden tiles', () => {
     expect(known, 'rematch hands predicted exactly').toBe(0);
   });
 
+  it('the server deals a match and its rematch from full-strength seeds, and both replay from what was saved', async () => {
+    const s = await boot();
+    const cs = await table(s.port, ['p0', 'p1', 'p2', 'p3']);
+    for (let n = 0; n < 2; n++) {
+      if (n) {
+        for (const c of cs) {
+          c.auto = false;
+          c.msgs = [];
+        }
+        for (const c of cs) c.send({ type: 'ready' });
+        await Promise.all(cs.map((c) => c.waitFor((m) => m.type === 'state' && !m.match.over && m.seq === 1)));
+      }
+      await playOut(cs);
+      const over = cs[0]!.states().find((m) => m.match.over)!;
+      let g = await game(s.port, over.match.id!);
+      await vi.waitFor(async () => expect((g = await game(s.port, over.match.id!)).status).toBe(200));
+      expect(g.body.seed, `match ${n}`).toMatch(/^s2:[0-9a-f]{32}$/);
+      expect(replayMatch(g.body.seed, g.body.hands.flat()).match.stacks, `match ${n}`).toEqual(over.match.stacks);
+    }
+  });
+
   it.each(['leak-1', 'leak-2', 'leak-3'])('4 sockets, whole match %s: every message to every seat holds only what that seat may know', async (seed) => {
     const s = await boot({ newSeed: () => seed });
     const cs = await table(s.port, ['p0', 'p1', 'p2', 'p3']);

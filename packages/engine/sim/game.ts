@@ -1,6 +1,6 @@
 /** Plays one seeded hand on the real engine with the referee watching every move, or replays a saved one. */
 import {
-  applyAction, createRng, dealHand, finishHand, legalActions, scoreHand, setup, shuffledWall, startGame, viewFor,
+  SEED_PREFIX, applyAction, createRng, dealHand, finishHand, handRng, legalActions, scoreHand, setup, shuffledWall, startGame, viewFor,
   type Action, type GameState, type Match, type Rng, type Seat,
 } from '../src/index.js';
 import { setupScript, scriptedRng } from '../test/setup-helpers.js';
@@ -238,11 +238,11 @@ export const playSeed = (seed: string): Played => {
   let bots = [0, 1, 2, 3].map(() => pickOne(rng, BOT_NAMES));
   let leans: (Lean | undefined)[] = [];
   let start: Start;
-  const match = matchFor(rng, seed, banker);
+  const match = matchFor(rng, SEED_PREFIX + seed, banker); // dealt the way the server's matches are
   let first: () => GameState;
   if (kind === 'normal') {
     // The match layer's own deal: rebuild its wall from the same seed so the referee can check it.
-    const wallRng = createRng(`${seed}/${match.hands}`);
+    const wallRng = handRng(match);
     const order = Array.from(shuffledWall(wallRng));
     start = { order, dice: [wallRng.nextInt(6) + 1, wallRng.nextInt(6) + 1], banker, baiban };
     first = () => dealHand(match, { baibanSubstitutesGold: baiban });

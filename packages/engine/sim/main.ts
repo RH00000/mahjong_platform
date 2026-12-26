@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { constants, setPriority } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { createRng, goldShanten, isWinningHand, shuffledWall, startMatch, tileType, type Action, type GameState } from '../src/index.js';
+import { SEED_PREFIX, createRng, goldShanten, handRng, isWinningHand, shuffledWall, startMatch, tileType, type Action, type GameState } from '../src/index.js';
 import { makeCase } from '../test/gold-gen.js';
 import { playSeed, replay, type Failure, type Played } from './game.js';
 import { canWin } from './win-checker.js';
@@ -87,10 +87,11 @@ const checkShuffle = (seed: string): string[] => {
   const walls = new Set<string>();
   const bankers = [0, 0, 0, 0];
   for (let i = 0; i < n; i++) {
-    const wall = shuffledWall(createRng(`${seed}-shuffle-${i}/0`));
+    const match = startMatch(`${SEED_PREFIX}${seed}-shuffle-${i}`);
+    const wall = shuffledWall(handRng(match));
     walls.add(wall.join());
     wall.forEach((id, place) => at[id]![place]!++);
-    bankers[startMatch(`${seed}-shuffle-${i}`).banker]!++;
+    bankers[match.banker]!++;
   }
   const chi = (counts: number[], want: number) => counts.reduce((sum, k) => sum + (k - want) ** 2 / want, 0);
   const bad: string[] = [];
@@ -99,8 +100,7 @@ const checkShuffle = (seed: string): string[] => {
   const x = chi(at.flat(), n / 144);
   if (Math.abs(x - d) > 6 * Math.sqrt(2 * d)) bad.push(`shuffle is not even: chi-square ${x.toFixed(0)}, expected about ${d}`);
   if (chi(bankers, n / 4) > 40) bad.push(`first banker is not even: ${bankers}`);
-  // Seeds are hashed to 32 bits, so a repeat or two in 14,400 can be chance.
-  if (n - walls.size > 3) bad.push(`${n - walls.size} of ${n} walls repeat`);
+  if (walls.size < n) bad.push(`${n - walls.size} of ${n} walls repeat`);
   return bad;
 };
 

@@ -9,6 +9,8 @@
  * Flowers have no type and never go into a 34-length Counts array.
  */
 
+import { sha256 } from './sha256.js';
+
 export type TileId = number;
 export type TileType = number;
 
@@ -79,6 +81,34 @@ export const createRng = (seed: number | string): Rng => {
   return restoreRng(state);
 };
 
+/** `nextInt` on top of any source of uniform uint32s. */
+const intFrom = (nextU32: () => number) => (n: number): number => {
+  if (!Number.isInteger(n) || n < 1 || n > 0x100000000) {
+    throw new RangeError(`nextInt: bad bound ${n}`);
+  }
+  // Largest multiple of n that fits in 2^32; reject above it.
+  const limit = 0x100000000 - (0x100000000 % n);
+  for (;;) {
+    const x = nextU32();
+    if (x < limit) return x % n;
+  }
+};
+
+/**
+ * For real deals: `createRng` keeps only 32 bits of its seed, few enough to try them all against one hand.
+ * Here block n is SHA-256 of `seed#n`, so the numbers use the whole seed and don't lead back to it.
+ */
+export const createSecureRng = (seed: string): Pick<Rng, 'nextInt'> => {
+  let block = sha256(`${seed}#0`);
+  let used = 0;
+  return {
+    nextInt: intFrom(() => {
+      if (used % 8 === 0 && used > 0) block = sha256(`${seed}#${used / 8}`);
+      return block[used++ % 8]!;
+    }),
+  };
+};
+
 export const restoreRng = (init: RngState): Rng => {
   let [a, b, c, d] = init;
   const rotl = (x: number, k: number) => ((x << k) | (x >>> (32 - k))) >>> 0;
@@ -93,22 +123,11 @@ export const restoreRng = (init: RngState): Rng => {
     d = rotl(d, 11);
     return result;
   };
-  const nextInt = (n: number): number => {
-    if (!Number.isInteger(n) || n < 1 || n > 0x100000000) {
-      throw new RangeError(`nextInt: bad bound ${n}`);
-    }
-    // Largest multiple of n that fits in 2^32; reject above it.
-    const limit = 0x100000000 - (0x100000000 % n);
-    for (;;) {
-      const x = nextU32();
-      if (x < limit) return x % n;
-    }
-  };
-  return { nextU32, nextInt, serialize: () => [a, b, c, d] };
+  return { nextU32, nextInt: intFrom(nextU32), serialize: () => [a, b, c, d] };
 };
 
 /** Fisher-Yates shuffle of all 144 tile ids (flowers included). */
-export const shuffledWall = (rng: Rng): Uint8Array => {
+export const shuffledWall = (rng: Pick<Rng, 'nextInt'>): Uint8Array => {
   const wall = new Uint8Array(NUM_TILES);
   for (let i = 0; i < NUM_TILES; i++) wall[i] = i;
   for (let i = NUM_TILES - 1; i > 0; i--) {
