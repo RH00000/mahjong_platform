@@ -191,6 +191,7 @@ export class Room {
    * seats' tokens. Called before the server listens, so no player can be in the way.
    */
   restore(saved: LiveGame): void {
+    const r = replayMatch(saved.seed, saved.actions); // first: it throws on a log that doesn't replay, and nothing is registered yet
     this.seats = saved.seats.map((s) => ({ ...s, conn: null }));
     for (const [i, s] of this.seats.entries()) {
       if (!s.token) continue;
@@ -198,7 +199,6 @@ export class Room {
       this.tokens.add(s.token);
       this.hooks.onJoin(s.token, this);
     }
-    const r = replayMatch(saved.seed, saved.actions);
     this.match = r.match;
     this.outcomes = r.hands.flatMap((h) => (h.outcome ? [h.outcome] : []));
     this.hands = r.hands.map((h) => h.actions);

@@ -199,6 +199,20 @@ describe('random drops, resumes, tab switches and moves', () => {
 // ---- Restarts --------------------------------------------------------------------
 
 describe('restart', () => {
+  it.each([
+    ['no longer legal under new rules', (g: LiveGame) => g.actions.splice(3, 1)],
+    ['has a doubled entry', (g: LiveGame) => g.actions.splice(3, 0, g.actions[3]!)],
+  ])('one stored match whose log %s does not stop the server or the other matches', async (_, spoil) => {
+    const good = saved('GOODX', playedMatch('good', 12), 'good');
+    const bad = saved('BADXX', playedMatch('bad', 12), 'bad');
+    spoil(bad);
+    expect(() => replayMatch(bad.seed, bad.actions), 'the log really is unplayable').toThrow();
+    const s = await boot({ store: memoryStore([bad, good]) });
+    const c = await connect(s.port);
+    c.send({ type: 'resume', token: 'GOODX-0' });
+    expect(await c.waitFor((m) => m.type === 'state' || m.type === 'error')).toMatchObject({ type: 'state' });
+  });
+
   it('twice in a row, then a rematch, a restart in it and another rematch: same seats, every match its own seed', async () => {
     const seeds: string[] = [];
     const base = memoryStore();
