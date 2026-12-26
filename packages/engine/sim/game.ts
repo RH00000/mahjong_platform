@@ -17,7 +17,9 @@ export interface Failure {
   rig: string;
   bots: BotName[];
   start: Start;
-  streak: number;
+  match: Match;
+  /** The illegal move the engine accepted after `moves`, if that was the failure. */
+  illegal?: unknown;
   /** Everything played up to the failure; the last one may be the move that failed. */
   moves: Action[];
 }
@@ -99,7 +101,7 @@ const matchFor = (rng: Rng, seed: string, banker: number): Match => {
     stacks[rng.nextInt(4)]! += n;
     left -= n;
   }
-  return { seed, hands: 0, banker: banker as Seat, bankerStreak: 1 + rng.nextInt(6), stacks, over: false };
+  return { seed, hands: rng.nextInt(10), banker: banker as Seat, bankerStreak: 1 + rng.nextInt(12), stacks, over: false };
 };
 
 const checkMatch = (m: Match, st: GameState, ref: Referee): string => {
@@ -131,7 +133,12 @@ const checkMatch = (m: Match, st: GameState, ref: Referee): string => {
   return JSON.stringify(out);
 };
 
-/** What each seat is shown: its own hand and moves, and no other seat's hidden tiles. */
+const VIEW = 'banker config dice gold goldIndicator hand legal phase players seat skippedWin wallCount youJin';
+const VIEW_PLAYER = 'discards flowers goldDiscarded handCount melds';
+const VIEW_PHASE = { opening: 'kind', turn: 'drew kind seat', claim: 'from kind robKong tile', over: 'hands kind result' };
+const fields = (o: object) => Object.keys(o).sort().join(' ');
+
+/** What each seat is shown: its own hand and moves, and nothing the others shouldn't know. */
 const checkViews = (st: GameState, ref: Referee): void => {
   const moves = ref.options().map(keyOf);
   for (const seat of [0, 1, 2, 3] as Seat[]) {
@@ -139,6 +146,15 @@ const checkViews = (st: GameState, ref: Referee): void => {
     const mine = moves.filter((k) => k.startsWith(`${seat} `)).sort();
     if (JSON.stringify(v.legal.map(keyOf).sort()) !== JSON.stringify(mine)) throw new Violation('view', `seat ${seat} is offered ${v.legal.map(keyOf)}`);
     if (JSON.stringify(v.hand) !== JSON.stringify(st.players[seat]!.hand)) throw new Violation('view', `seat ${seat} sees the wrong hand`);
+    // Exact field lists: anything new in a view has to be allowed here on purpose.
+    for (const [got, want] of [[v, VIEW], [v.phase, VIEW_PHASE[v.phase.kind]], ...v.players.map((p) => [p, VIEW_PLAYER] as const)] as const) {
+      if (fields(got) !== want) throw new Violation('view', `seat ${seat} is shown "${fields(got)}", expected "${want}"`);
+    }
+    if (v.wallCount !== ref.wall().length) throw new Violation('view', `wallCount ${v.wallCount}, expected ${ref.wall().length}`);
+    const g = ref.stage;
+    if (g.at === 'turn' && g.drew && g.seat === seat && v.hand.at(-1) !== ref.players[seat]!.hand.at(-1)) {
+      throw new Violation('view', 'the last tile in hand is not the drawn one');
+    }
     if (st.phase.kind === 'over') continue;
     v.players.forEach((p, s) => {
       if (s !== seat && p.melds.some((m) => m.kind === 'anGang' && m.tiles !== null)) throw new Violation('K1', `seat ${seat} sees seat ${s}'s 暗杠`);
@@ -163,7 +179,7 @@ const run = (
     for (const bad of illegalTries(rng, st, cheats(st))) {
       if (legal.has(keyOrJunk(bad))) continue;
       const r = applyAction(st, bad as Action);
-      if (r.ok) throw new Violation('R2', `accepted an illegal move: ${JSON.stringify(bad)}`);
+      if (r.ok) throw new Violation('R2', `accepted an illegal move: ${JSON.stringify(bad)}`, bad);
       refused++;
     }
     if (thorough) {
@@ -188,14 +204,35 @@ const run = (
   return { ref, st, refused, ended: true, print: JSON.stringify(st) + paid };
 };
 
-const asFailure = (e: unknown): { rule: string; message: string } =>
+/**
+ * R1: the same start and moves again must end the same way (`print`). Two copies are played in turns, one `lag`
+ * moves behind, because a server runs many hands in one process: state kept outside GameState would mix them up.
+ */
+const playAgain = (first: () => GameState, moves: Action[], match: Match, print: string, lag: number): void => {
+  const states = [first(), first()];
+  const step = (k: 0 | 1, i: number) => {
+    if (i < 0 || i >= moves.length) return;
+    const r = applyAction(states[k]!, moves[i]!);
+    if (!r.ok) throw new Violation('R1', `replay refused ${keyOf(moves[i]!)}`);
+    states[k] = r.state;
+  };
+  for (let i = 0; i < moves.length + lag; i++) {
+    step(0, i);
+    step(1, i - lag);
+  }
+  for (const st of states) {
+    if (JSON.stringify(st) + JSON.stringify(finishHand(match, st)) !== print) throw new Violation('R1', 'replay ended in a different state');
+  }
+};
+
+const asFailure = (e: unknown): { rule: string; message: string; illegal?: unknown } =>
   e instanceof Violation
-    ? { rule: e.rule, message: e.message }
+    ? { rule: e.rule, message: e.message, ...(e.move === undefined ? {} : { illegal: e.move }) }
     : { rule: 'crash', message: e instanceof Error ? (e.stack ?? e.message).split('\n').slice(0, 4).join(' | ') : String(e) };
 
 export const playSeed = (seed: string): Played => {
   const rng = createRng(`sim-${seed}`);
-  const kind = rng.nextInt(100) < 60 ? 'normal' : pickOne(rng, RIG_NAMES);
+  const kind = rng.nextInt(100) < 50 ? 'normal' : pickOne(rng, RIG_NAMES);
   const baiban = rng.nextInt(10) === 0;
   let banker = rng.nextInt(4);
   let bots = [0, 1, 2, 3].map(() => pickOne(rng, BOT_NAMES));
@@ -205,7 +242,7 @@ export const playSeed = (seed: string): Played => {
   let first: () => GameState;
   if (kind === 'normal') {
     // The match layer's own deal: rebuild its wall from the same seed so the referee can check it.
-    const wallRng = createRng(`${seed}/0`);
+    const wallRng = createRng(`${seed}/${match.hands}`);
     const order = Array.from(shuffledWall(wallRng));
     start = { order, dice: [wallRng.nextInt(6) + 1, wallRng.nextInt(6) + 1], banker, baiban };
     first = () => dealHand(match, { baibanSubstitutesGold: baiban });
@@ -231,16 +268,9 @@ export const playSeed = (seed: string): Played => {
     out.refused = done.refused;
     out.seen = [...done.ref.seen];
     out.print = fnv(done.print);
-    // R1: the same start and the same moves again, with no checks in between, must end the same way.
-    let st = first();
-    for (const a of moves) {
-      const r = applyAction(st, a);
-      if (!r.ok) throw new Violation('R1', `replay refused ${keyOf(a)}`);
-      st = r.state;
-    }
-    if (fnv(JSON.stringify(st) + JSON.stringify(finishHand(match, st))) !== out.print) throw new Violation('R1', 'replay ended in a different state');
+    playAgain(first, moves, match, done.print, 1 + rng.nextInt(3));
   } catch (e) {
-    out.failure = { seed, ...asFailure(e), rig: kind, bots, start, streak: match.bankerStreak, moves };
+    out.failure = { seed, ...asFailure(e), rig: kind, bots, start, match, moves };
   }
   out.moves = moves.length;
   return out;
@@ -249,16 +279,20 @@ export const playSeed = (seed: string): Played => {
 /** Replays a saved failure move by move. Needs neither the bots nor the rig that made it. */
 export const replay = (f: Failure, onMove: (st: GameState, a: Action) => void = () => {}) => {
   const moves: Action[] = [];
-  const match: Match = { seed: f.seed, hands: 0, banker: f.start.banker as Seat, bankerStreak: f.streak, stacks: [100, 100, 100, 100], over: false };
+  const first = () => dealFrom(f.start);
   try {
     const next = (st: GameState, step: number): Action | null => {
       const a = f.moves[step];
       if (a) onMove(st, a);
+      else if (f.illegal !== undefined && applyAction(st, f.illegal as Action).ok) {
+        throw new Violation('R2', `accepted an illegal move: ${JSON.stringify(f.illegal)}`);
+      }
       return a ?? null;
     };
-    const done = run(f.start, dealFrom(f.start), createRng(f.seed), match, moves, next, false, () => 0);
-    return { moves: moves.length, ended: done.ended, failure: null };
+    const done = run(f.start, first(), createRng(f.seed), f.match, moves, next, true, () => 0);
+    if (done.ended) for (const lag of [1, 2, 3]) playAgain(first, moves, f.match, done.print, lag);
+    return { moves: moves.length, failure: null };
   } catch (e) {
-    return { moves: moves.length, ended: false, failure: asFailure(e) };
+    return { moves: moves.length, failure: asFailure(e) };
   }
 };

@@ -17,7 +17,8 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
     "play": "tsx scripts/play.ts",
     "sim": "tsx scripts/sim.ts",
-    "simulate": "tsx sim/main.ts"
+    "simulate": "tsx sim/main.ts",
+    "simulate:plant": "node sim/plant.mjs"
   },
   "devDependencies": {
     "@types/node": "^24",

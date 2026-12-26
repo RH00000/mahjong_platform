@@ -102,6 +102,8 @@ const quads = (rng: Rng, pool: Pool, n: number, avoid: number[]): number[] => {
   return out;
 };
 const PATIENT: Lean = { refuse: ['opening'] };
+/** Draws and throws, and wins nothing. */
+const sit = (more: Lean = {}): Lean => ({ bot: 'never', refuse: ['opening', 'discard', 'self'], ...more });
 
 export const RIGS: Record<string, Recipe> = {
   /** Several players wait on the same tile, one more can 碰 it, and the banker throws it. */
@@ -190,11 +192,11 @@ export const RIGS: Record<string, Recipe> = {
     const c = [...pool.take(y), ...quads(rng, pool, 3, no), ...pool.junk(3, no)];
     const d = [...pool.take(y, y, y, z), ...quads(rng, pool, 3, no)];
     const a = [...pool.take(z, z, z), ...quads(rng, pool, 3, no), ...pool.junk(2, no)];
-    const sit: Lean = { bot: 'hoarder', refuse: ['opening', 'discard', 'self'] };
+    const h = sit({ bot: 'hoarder' });
     return {
       hands: [a, pool.junk(16, no), c, d],
       flowers: 'last',
-      leans: [sit, sit, { ...sit, saveForLast: [y] }, { ...sit, saveForLast: [z] }],
+      leans: [h, h, { ...h, saveForLast: [y] }, { ...h, saveForLast: [z] }],
     };
   },
   /** Finished or nearly finished hands right after the deal: 天胡, 抢金, and clashes between them. */
@@ -244,6 +246,88 @@ export const RIGS: Record<string, Recipe> = {
         { bot: 'never', drop: [q + 3], refuse: ['opening'] },
       ],
     };
+  },
+  /** Banker throws a gold, then a tile that would complete their hand is thrown at them. */
+  goldThenWin: (rng, pool, gold) => {
+    const t = middle(rng), no = [t, gold];
+    if (Math.abs(gold - t) < 2) throw new NoRoom();
+    const w = [...pool.take(t - 1, t + 1, gold), ...pool.sets(4, no), ...pool.pair(no)];
+    const t1 = pool.take(t), t2 = pool.take(t);
+    return { hands: [w, [...t1, ...pool.junk(15, no)], [...t2, ...pool.junk(15, no)], pool.junk(16, no)],
+      leans: [{ bot: 'shanten', drop: [gold], refuse: ['opening'] }, sit({ drop: [t] }), sit({ drop: [t] }), sit()] };
+  },
+  /** robGang, but the waiter turns the 抢杠 down, or has just thrown the gold they drew. */
+  robGangRefused: (rng, pool, gold) => {
+    const t = middle(rng);
+    if (Math.abs(gold - t) < 3) throw new NoRoom();
+    const no = [t, gold];
+    const [mine, fourth] = pool.take(t, t);
+    const ponger = [...pool.take(t, t), ...pool.junk(14, no)];
+    const x = [...pool.take(t + 1, t + 2), ...pool.sets(4, no), ...pool.pair(no)];
+    const throwsGold = rng.nextInt(2) === 1;
+    return { hands: [[mine!, ...pool.junk(16, no)], x, ponger, pool.junk(16, no)],
+      heads: [...pool.junk(2, no), ...(throwsGold ? pool.take(gold) : pool.junk(1, no)), fourth!],
+      leans: [sit({ drop: [t] }), throwsGold ? sit({ drop: [gold] }) : sit({ refuse: ['opening', 'discard', 'self', 'rob'] }), { bot: 'hoarder', prefer: ['peng', 'jiaGang'], refuse: ['opening'] }, sit()] };
+  },
+  /** Holds ttt(t+1)(t+2), turns the win on t down, 碰s it and adds the 4th in the same turn. */
+  skipThenJiaGang: (rng, pool, gold) => {
+    const t = middle(rng);
+    if ([t, t + 1, t + 2].includes(gold)) throw new NoRoom();
+    const no = [t, gold];
+    const me = [...pool.take(t, t, t, t + 1, t + 2), ...pool.sets(3, no), ...pool.pair(no)];
+    return { hands: [[...pool.take(t), ...pool.junk(16, no)], me, pool.junk(16, no), pool.junk(16, no)],
+      leans: [sit({ drop: [t] }), { bot: 'shanten', prefer: ['peng', 'jiaGang'], refuse: ['opening', 'discard', 'self'] }, sit(), sit()] };
+  },
+  /** Banker enters 游金 with the first discard (half the time holding a quad), then throws the gold or gangs. */
+  youJinBreak: (rng, pool, gold) => {
+    const t = middle(rng);
+    if ([t, t + 1, t + 2].includes(gold)) throw new NoRoom();
+    const quad = rng.nextInt(2) === 1;
+    const five = quad ? [...pool.take(t, t, t, t, t + 1, t + 2), ...pool.sets(3, [gold])] : pool.sets(5, [gold]);
+    const g = pool.take(gold);
+    const j = pool.pick([gold, ...five.map((id) => id >> 2)], 1);
+    const how = quad && rng.nextInt(2) ? sit({ drop: [j], prefer: ['anGang'], refuse: ['opening', 'discard'] }) : sit({ drop: [j, gold] });
+    const hands = [[...five, ...g, ...pool.take(j)], ...[1, 2, 3].map(() => pool.junk(16, [gold]))];
+    return { hands, leans: [how, sit(), sit(), sit()] };
+  },
+  /** Clashing opening wins with all 3 golds dealt. */
+  openingClash: (rng, pool, gold) => {
+    const [indicator, ...three] = pool.take(gold, gold, gold, gold);
+    const no = [gold];
+    const at = rng.nextInt(4);
+    const wins = at === 0 || rng.nextInt(2) === 1;
+    const full = wins ? [...pool.sets(at ? 5 : 4, no), ...(at ? pool.pair(no) : [])] : pool.junk(17, no);
+    const ready = pool.sets(5, no); // 15 + 1 junk + the indicator = 抢金
+    const by = at === 1 ? 2 : 1;
+    const hands = [0, 1, 2, 3].map((i) => {
+      if (i === 0) return at === 0 ? [...full, ...three, ...pool.junk(2, no)] : full;
+      if (i === at) return [...three, ...pool.junk(13, no)];
+      return i === by ? [...ready, ...pool.junk(1, no)] : pool.junk(16, no);
+    });
+    return { hands, indicator: indicator! };
+  },
+  /** The last discard is 碰'd by a player holding 3 golds. */
+  lastCall3Golds: (rng, pool, gold) => {
+    const [indicator, ...three] = pool.take(gold, gold, gold, gold);
+    const y = pool.pick([gold], 4);
+    const no = [gold, y];
+    const d = [...pool.take(y, y), ...three, ...quads(rng, pool, 2, no), ...pool.junk(3, no)];
+    const c = [...pool.take(y), ...pool.junk(15, no)];
+    const h = sit({ bot: 'hoarder' });
+    return { hands: [pool.junk(17, no), pool.junk(16, no), c, d], indicator: indicator!, flowers: 'last',
+      leans: [h, h, { ...h, saveForLast: [y] }, { ...h, saveForLast: [y], prefer: ['peng'] }] };
+  },
+  /** emptyWall, then the last discard goes to a player holding three of it: 碰, with the 4th in hand and no wall. */
+  emptyWallCall: (rng, pool, gold) => {
+    const y = pool.pick([gold], 4), z = pool.pick([gold, y], 4), w = pool.pick([gold, y, z], 4);
+    const no = [gold, y, z, w];
+    const c = [...pool.take(y), ...quads(rng, pool, 3, no), ...pool.junk(3, no)];
+    const d = [...pool.take(y, y, y, z), ...quads(rng, pool, 3, no)];
+    const a = [...pool.take(z, z, z, w), ...quads(rng, pool, 3, no), ...pool.junk(1, no)];
+    const b = [...pool.take(w, w, w), ...pool.junk(13, no)];
+    const h = sit({ bot: 'hoarder' });
+    return { hands: [a, b, c, d], flowers: 'last',
+      leans: [{ ...h, saveForLast: [w] }, { ...h, saveForLast: [], prefer: ['peng', 'jiaGang'] }, { ...h, saveForLast: [y] }, { ...h, saveForLast: [z] }] };
   },
 };
 export const RIG_NAMES = Object.keys(RIGS);

@@ -8,7 +8,8 @@ import type { Action, GameState, HandScore, Meld, Result, WinKind } from '../src
 import { bestPungShui, canMakeSets, canWin } from './win-checker.js';
 
 export class Violation extends Error {
-  constructor(readonly rule: string, message: string) {
+  /** `move`: the illegal move the engine accepted, if that's what went wrong. */
+  constructor(readonly rule: string, message: string, readonly move?: unknown) {
     super(`${rule}: ${message}`);
   }
 }
@@ -104,6 +105,7 @@ export class Referee {
       if (kind) can.set(s, kind);
     }
     if (can.size > 1) this.seen.add('several opening wins');
+    if (new Set(can.values()).size > 1) this.seen.add('different opening wins clash');
     this.stage = can.size
       ? { at: 'opening', can, said: new Map() }
       : { at: 'turn', seat: banker, drew: false, first: true };
@@ -287,6 +289,7 @@ export class Referee {
       const was = p.youJin;
       p.youJin = this.youJinShape(p);
       if (p.youJin && !was) this.seen.add('entered 游金');
+      if (!p.youJin && was) this.seen.add('discard broke 游金');
       if (this.isGold(a.tile)) {
         p.goldOut = true;
         this.seen.add('gold discarded');
@@ -336,7 +339,7 @@ export class Referee {
     if (a.type !== 'hu' && g.offers.get(a.seat)!.some((x) => x.type === 'hu')) {
       this.players[a.seat]!.skip = true;
       g.declined.add(a.seat);
-      this.seen.add('win skipped');
+      this.seen.add(g.rob ? '抢杠 passed' : 'win skipped');
     }
     g.said.set(a.seat, a);
     const calls = [...g.said.values()].filter((x) => x.type !== 'pass');
@@ -369,8 +372,12 @@ export class Referee {
     if (g.declined.has(a.seat)) this.seen.add('called a tile they could win on');
     const used = a.type === 'chi' ? a.tiles : this.held(p, this.as(g.tile)).slice(0, a.type === 'peng' ? 2 : 3);
     p.hand = p.hand.filter((id) => !used.includes(id));
-    p.sets.push({ kind: a.type as Meld['kind'], tiles: [...used, g.tile], from });
+    const tiles = [...used, g.tile];
+    if (a.type === 'chi') tiles.sort((x, y) => this.as(x) - this.as(y)); // a run is laid out in order
+    p.sets.push({ kind: a.type as Meld['kind'], tiles, from });
     if (a.type === 'mingGang') return this.replace(a.seat);
+    if (this.wallCount() === 0) this.seen.add('吃/碰 with an empty wall');
+    if (this.wallCount() <= 19 && this.golds(p.hand) === 3) this.seen.add('3 golds on a last turn without a draw');
     p.youJin = false; // Y5: they have to discard before they can be in 游金 again
     this.stage = { at: 'turn', seat: a.seat, drew: false, first: false };
   }
@@ -421,15 +428,15 @@ export class Referee {
   check(st: GameState, offered: Action[]): void {
     this.checkTiles(st);
     must(st.gold === this.gold && st.goldIndicator === this.indicator, 'D4', () => `indicator ${st.goldIndicator}, expected ${this.indicator}`);
-    must(same(st.wall.flat(), this.wall()), 'D1', () => `wall is ${st.wall.flat()}, expected ${this.wall()}`);
     const g = this.stage;
     this.checkPhase(st);
+    must(same(st.wall.flat(), this.wall()), 'D1', () => `wall is ${st.wall.flat()}, expected ${this.wall()}`);
     st.players.forEach((e, s) => {
       const p = this.players[s]!;
       must(same(sorted(e.hand), sorted(p.hand)), 'T2', () => `seat ${s} holds ${sorted(e.hand)}, expected ${sorted(p.hand)}`);
       must(same(e.flowers, p.flowers), 'P2', () => `seat ${s} flowers ${e.flowers}, expected ${p.flowers}`);
       must(same(e.discards, p.pond), 'T2', () => `seat ${s} discards ${e.discards}, expected ${p.pond}`);
-      const flat = (ms: Meld[]) => ms.map((m) => [m.kind, sorted(m.tiles), m.from ?? null]);
+      const flat = (ms: Meld[]) => ms.map((m) => [m.kind, m.kind === 'chi' ? m.tiles : sorted(m.tiles), m.from ?? null]);
       must(same(flat(e.melds), flat(p.sets)), 'C', () => `seat ${s} sets ${JSON.stringify(flat(e.melds))}, expected ${JSON.stringify(flat(p.sets))}`);
       if (g.at === 'over') return;
       must(e.skippedWin === p.skip, 'S', () => `seat ${s} skippedWin is ${e.skippedWin}`);
@@ -518,6 +525,12 @@ export class Referee {
     if (!score || !want) return must(!score && !want, 'X1', () => 'a draw game scored, or a win did not');
     const got = { base: score.base, multiplier: score.multiplier, shui: score.shui, pay: score.pay };
     must(same(got, want), 'X', () => `scored ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+    const r = this.stage.at === 'over' ? this.stage.result : null;
+    if (r && r.winner !== null && r.from !== undefined) {
+      const t = this.as(r.tile!);
+      const n = this.held(this.players[r.winner]!, t).length;
+      must(n > 3 || !score.reasons.some((x) => x.what === 'anKe' && x.tile === t), 'X6', () => 'a 碰 is labelled 暗刻');
+    }
     must(score.reasons.reduce((n, x) => n + x.shui, 0) === score.shui, 'X4', () => 'the reasons do not add up to the 水');
   }
 }

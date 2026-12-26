@@ -86,32 +86,32 @@ export interface Lean {
   bot?: BotName;
   /** Tile types to throw as soon as possible, in order. */
   drop?: number[];
-  /** Action types to take whenever offered, first one first. */
+  /** Action types to take when offered, first one first, once nothing is left to drop. With `saveForLast`, only at the end. */
   prefer?: Action['type'][];
   /** Tile types to keep until 16 tiles are left, then throw first. */
   saveForLast?: number[];
   /** Wins to turn down. */
-  refuse?: ('opening' | 'discard' | 'self')[];
+  refuse?: ('opening' | 'discard' | 'self' | 'rob')[];
 }
 
 export const lean = (bot: Bot, how: Lean): Bot => (v, rng) => {
   const isRefused = (a: Action): boolean => {
     if (a.type !== 'hu') return false;
     const ph = v.phase;
-    const kind = ph.kind === 'opening' || a.tile !== undefined ? 'opening' : ph.kind === 'turn' ? 'self' : ph.kind === 'claim' && !ph.robKong ? 'discard' : null;
+    const kind = ph.kind === 'opening' || a.tile !== undefined ? 'opening' : ph.kind === 'turn' ? 'self' : ph.kind === 'claim' ? (ph.robKong ? 'rob' : 'discard') : null;
     return kind !== null && (how.refuse ?? []).includes(kind);
   };
   const late = v.wallCount <= 16;
   const saved = (a: Action) => !late && a.type === 'discard' && (how.saveForLast ?? []).includes(tileType(a.tile));
   const kept = v.legal.filter((a) => !isRefused(a) && !saved(a));
   const view = { ...v, legal: kept.length ? kept : v.legal };
-  const wanted = find(view, ...(how.prefer ?? []));
-  if (wanted) return wanted;
   // Gangs come before the throw, or the hoarder's last chain would stop early.
   if (late && how.saveForLast && find(view, 'mingGang', 'anGang', 'jiaGang')) return bot(view, rng);
   for (const t of [...(how.drop ?? []), ...(late ? how.saveForLast ?? [] : [])]) {
     const a = discardsOf(view).find((x) => tileType(x.tile) === t);
     if (a) return a;
   }
+  const wanted = how.saveForLast && !late ? undefined : find(view, ...(how.prefer ?? []));
+  if (wanted) return wanted;
   return bot(view, rng);
 };
