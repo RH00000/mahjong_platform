@@ -24,5 +24,6 @@ What was decided without asking, so it can be pushed back on.
 
 **Process**
 - **Tests for unfixed bugs stay out of the repo**, so the suite is green on every commit.
-- **The quick-reconnect fix waited for Richard**, who approved it on 2026-12-26: see `docs/decisions.md`.
+- **The quick-reconnect fix waited for Richard**, who approved it on 2026-12-26: a player back before the bot has moved goes on with the time they had left.
+- **Room clocks use `performance.now()`, not the date**, so setting the server's date during a turn can't give or take time.
 - **Skipped as harmless:** the score panel after a restart right after a deal.

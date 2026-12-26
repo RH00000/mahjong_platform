@@ -1,6 +1,6 @@
 # Audit
 
-**Status:** every confirmed bug outside the rules engine is fixed. A fresh agent reviewed every fix for new races: it proved one new problem and one incomplete fix, both fixed since (188f856, 04fd923). The full suite and Playwright (91/91) pass on the final code.
+**Status:** every confirmed bug outside the rules engine is fixed. A fresh agent reviewed every fix for new races: it proved one new problem and one incomplete fix, both fixed since (188f856, 04fd923). The refresh fix, approved later, got its own review: no race, and one new problem (setting the server's date mid-turn moved the clock), fixed before it was committed (58e72c6). The full suite (engine 120, server 173, web 23) and Playwright (92/92) pass on the final code.
 
 Each fixed bug has a test that failed on the old code (at least 3 runs out of 3, checked again by a second agent) and passes now. Tests are in `apps/server/test/audit-*.test.ts` and `apps/web/e2e/audit.e2e.ts`.
 
@@ -20,7 +20,7 @@ Each fixed bug has a test that failed on the old code (at least 3 runs out of 3,
 | A match whose start can't be saved: the room never closes and players are told nothing | Low | Reject one `store.start` | data: `at the start…` (2), `at a rematch…` | 0d2dfd6 |
 | Seat tokens and the seed reach the server log when Redis refuses a write | Low-medium, operator only | Redis answers OOM | security: `a Redis that refuses writes…` | 6f0e0a0 |
 | A save slower than 60 s: the old close timer kills the new rematch | Low, very rare | Hold `finish` for 60 s with all votes in | concurrency: `a rematch everyone voted for at once…` | fa3d649 |
-| Back within 0.7 s of dropping on your own decision, with friends connected: the bot plays it anyway. Repeated drops restart the bot's delay, so a modified client can stall the table | Medium, probably the one players meet most | Refresh on your turn at a table with a friend | concurrency: `back before the bot has moved` (19); connection: `back 300 ms after a drop…`; e2e: `a refresh on my turn, with a friend connected…` | RECONNECT |
+| Back within 0.7 s of dropping on your own decision, with friends connected: the bot plays it anyway. Repeated drops restart the bot's delay, so a modified client can stall the table | Medium, probably the one players meet most | Refresh on your turn at a table with a friend | concurrency: `back before the bot has moved` (19); connection: `back 300 ms after a drop…`; e2e: `a refresh on my turn, with a friend connected…` | 58e72c6 |
 
 **Where the refresh fix stops.** A drop with someone else still connected keeps the time that was left. When the last person drops, the table freezes for up to 60 s and the first one back gets a fresh clock (Richard's decision of 2026-12-24, unchanged). That also holds when you drop on your decision and your friends drop too before the bot has moved, whoever comes back first (6 of the tests above).
 
