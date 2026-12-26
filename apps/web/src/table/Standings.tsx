@@ -89,7 +89,7 @@ export const Standings = ({ you, seats, match, error, onRematch, onLeave, phone 
           {/* On a phone the corner's Leave is right there. */}
           {!phone && <button className={s.ghost} onClick={onLeave}>Leave</button>}
           {/* autoFocus: Enter is rematch */}
-          <button className={s.cta} autoFocus disabled={imIn || !ready} onClick={onRematch}>{imIn ? 'Waiting for others…' : 'Rematch'}</button>
+          {ready && <button className={s.cta} autoFocus disabled={imIn} onClick={onRematch}>{imIn ? 'Waiting for others…' : 'Rematch'}</button>}
         </footer>
       </motion.section>
     </motion.div>
