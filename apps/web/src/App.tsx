@@ -44,7 +44,7 @@ const replayId = params.get('replay');
 
 /** `?replay=<id>[&hand=<n>]` replays a finished game. `?sheet` opens the tile sheet, `?fixture=chow` a two-way Chow and `?fixture=full` a crowded table for the E2E tests (dev only). */
 export const App = () =>
-  replayId ? <Replay id={replayId} hand={Number(params.get('hand') ?? 0)} />
+  replayId ? <Replay id={replayId} hand={Math.trunc(Number(params.get('hand'))) || 0} />
   : params.has('sheet') ? <TileSheet />
   : ['chow', 'full'].includes(params.get('fixture') ?? '') ? <Suspense><Fixture /></Suspense>
   : <Game />;

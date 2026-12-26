@@ -388,6 +388,31 @@ test('the end of a match shows when the recent games are not JSON', async ({ pag
   await expect(end(page)).toBeVisible({ timeout: 5000 });
 });
 
+// ---- Replay -------------------------------------------------------------------------------
+
+for (const hand of ['abc', '1.5'])
+  test(`a replay link with &hand=${hand} opens the match`, async ({ page }) => {
+    const seed = 'audit-0';
+    const hands: Action[][] = [];
+    let match = startMatch(seed);
+    while (!match.over) {
+      let st = dealHand(match);
+      hands.push([]);
+      while (st.phase.kind !== 'over') {
+        const a = chooseAction(viewFor(st, legalActions(st)[0]!.seat));
+        hands.at(-1)!.push(a);
+        const r = applyAction(st, a);
+        if (!r.ok) throw new Error(r.reason);
+        st = r.state;
+      }
+      match = finishHand(match, st).match;
+    }
+    expect(hands.length).toBeGreaterThan(1);
+    await page.route('**/games/**', (r) => r.fulfill({ json: { id: 'x', code: 'ABCDE', rulesVersion: 2, seed, hands, stacks: match.stacks, finishedAt: '2026-01-01T00:00:00Z', players: SEATS.map(({ name, bot }) => ({ name, bot })) }, headers: { 'access-control-allow-origin': '*' } }));
+    await page.goto(`/?replay=x&hand=${hand}`);
+    await expect(page.getByText(/^Move \d+ \/ \d+$/)).toBeVisible({ timeout: 5000 });
+  });
+
 // ---- Works today ----------------------------------------------------------------------------
 
 test('a reconnect keeps the screen: lobby, standings, and the Rules left open on the table', async ({ page }) => {
