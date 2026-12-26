@@ -149,18 +149,22 @@ const end = (st: GameState, result: Result): void => {
   st.phase = { kind: 'over', result };
 };
 
-/** Start seat `s`'s turn: clear their "until your next turn" flags, draw, replace flowers. */
-/** `keepSkip`: the turn comes from a call on a tile this seat could have won on, so the skip stands. */
+/**
+ * Start seat `s`'s turn, or carry on after a gang: clear their "until your next turn" flags, draw, replace flowers.
+ * `keepSkip`: the turn comes from a call on a tile this seat could have won on, or it's the same turn after a gang.
+ */
 const beginTurn = (st: GameState, s: Seat, draw: 'head' | 'tail' | 'none', keepSkip = false): void => {
   const p = st.players[s]!;
   if (!keepSkip) p.skippedWin = false;
   p.goldDiscarded = false;
+  if (p.youJin) p.youJin = isYouJinShape(st, p); // a call or a gang can break the shape
   if (draw === 'head') {
     if (tilesLeft(st.wall) <= 16) return end(st, { winner: null });
     p.hand.push(drawHead(st.wall));
   } else if (draw === 'tail') p.hand.push(drawTail(st.wall));
   while (isFlower(p.hand[p.hand.length - 1]!)) {
     p.flowers.push(p.hand.pop()!);
+    if (tilesLeft(st.wall) === 0) return end(st, { winner: null }); // no replacement left
     p.hand.push(drawTail(st.wall));
   }
   st.phase = { kind: 'turn', seat: s, drew: draw !== 'none', qiangJin: false };
@@ -180,7 +184,7 @@ const finishJiaGang = (st: GameState, s: Seat, tile: TileId): void => {
   const m = p.melds.find((m) => m.kind === 'peng' && countsAsType(st, m.tiles[0]!) === countsAsType(st, tile))!;
   m.kind = 'jiaGang';
   m.tiles.push(tile);
-  beginTurn(st, s, 'tail');
+  beginTurn(st, s, 'tail', true);
 };
 
 const onTurn = (st: GameState, a: Action): void => {
@@ -209,7 +213,7 @@ const onTurn = (st: GameState, a: Action): void => {
       const tiles = takeable(st, p, countsAsType(st, a.tile)).slice(0, 4);
       for (const id of tiles) remove(p.hand, id);
       p.melds.push({ kind: 'anGang', tiles });
-      return beginTurn(st, s, 'tail');
+      return beginTurn(st, s, 'tail', true);
     }
     case 'jiaGang':
       return openClaim(st, true, a.tile, s);
