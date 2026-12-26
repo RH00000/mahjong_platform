@@ -1,0 +1,261 @@
+import type { ClientMsg, ServerMsg } from '@mahjong/server/src/protocol';
+import { expect, test, type Page, type WebSocketRoute } from '@playwright/test';
+// Relative paths: see game.e2e.ts.
+import { applyAction, chooseAction, dealHand, finishHand, legalActions, startMatch, viewFor, type Action, type GameState, type HandOutcome, type Match } from '../../../packages/engine/src/index';
+import { matchView } from '../../server/src/replay';
+import { startServer } from '../../server/src/server';
+import { phone } from './play';
+
+/** Audit: the client against rare states and message orders. The server is a stand-in unless a test says otherwise. */
+
+/** The game server's address, whichever config runs this file. Vite's own socket has a query, so it doesn't match. */
+const GAME_WS = /^ws:\/\/localhost:\d+\/$/;
+
+// ---- Positions, from real engine play ----------------------------------------------
+
+/** One position of a match. */
+interface Pos { st: GameState; match: Match; outcomes: HandOutcome[] }
+
+/** A whole match by bots, one position per state. */
+const play = function* (seed: string): Generator<Pos> {
+  let match = startMatch(seed);
+  const outcomes: HandOutcome[] = [];
+  while (!match.over) {
+    let st = dealHand(match);
+    for (;;) {
+      if (st.phase.kind === 'over') {
+        const out = finishHand(match, st);
+        outcomes.push(out);
+        match = out.match;
+        yield { st, match, outcomes: [...outcomes] };
+        break;
+      }
+      yield { st, match, outcomes: [...outcomes] };
+      const r = applyAction(st, chooseAction(viewFor(st, legalActions(st)[0]!.seat)));
+      if (!r.ok) throw new Error(`${seed}: ${r.reason}`);
+      st = r.state;
+    }
+  }
+};
+const find = (want: (p: Pos) => boolean): Pos => {
+  for (let i = 0; i < 300; i++) for (const p of play(`audit-${i}`)) if (want(p)) return p;
+  throw new Error('no position found in 300 seeds');
+};
+const mine = (p: Pos) => legalActions(p.st).filter((a) => a.seat === 0);
+const myTurn = (p: Pos) => p.st.phase.kind === 'turn' && p.st.phase.seat === 0 && mine(p).every((a) => a.type === 'discard');
+const myCall = (p: Pos) => p.st.phase.kind === 'claim' && mine(p).some((a) => a.type === 'peng');
+const handOver = (p: Pos) => p.st.phase.kind === 'over' && !p.match.over;
+const matchOver = (p: Pos) => p.match.over;
+/** A new hand that opens on my own turn, nothing discarded yet. */
+const myDeal = (p: Pos) => myTurn(p) && p.st.players.every((x) => x.discards.length === 0);
+
+const SEATS = ['Me', 'Bot', 'Bot', 'Bot'].map((name, i) => ({ name, connected: i === 0, bot: i > 0 }));
+const stateMsg = ({ st, match, outcomes }: Pos, seq: number, legal?: Action[]): ServerMsg => {
+  const done = st.phase.kind === 'over';
+  const view = viewFor(st, 0);
+  return {
+    type: 'state', seq, event: null, seats: SEATS, view: legal ? { ...view, legal } : view, timeLeftMs: match.over ? null : 20_000,
+    match: matchView({ id: null, outcomes, match, done, ready: done ? { seats: [], humans: [0] } : null }),
+  };
+};
+
+// ---- The stand-in server ------------------------------------------------------------
+
+interface Fake {
+  sent: ClientMsg[];
+  /** Sockets the page opened. */
+  opened: number;
+  push: (m: ServerMsg) => void;
+  drop: () => Promise<void>;
+  /** Answers one message of the page. Tests swap it at will. */
+  on: (m: ClientMsg, reply: (m: ServerMsg) => void, ws: WebSocketRoute) => void;
+  /** Off: a new socket is closed at once, like a server that's down. */
+  up: boolean;
+}
+const fake = async (page: Page, on: Fake['on']): Promise<Fake> => {
+  let cur: WebSocketRoute;
+  const f: Fake = { sent: [], opened: 0, up: true, on, push: (m) => cur.send(JSON.stringify(m)), drop: () => cur.close() };
+  await page.routeWebSocket(GAME_WS, (ws) => {
+    f.opened++;
+    if (!f.up) return void ws.close();
+    cur = ws;
+    ws.onMessage((raw) => {
+      const m = JSON.parse(String(raw)) as ClientMsg;
+      f.sent.push(m);
+      f.on(m, (x) => ws.send(JSON.stringify(x)), ws);
+    });
+  });
+  return f;
+};
+const joined: ServerMsg = { type: 'joined', code: 'ABCDE', token: 't' };
+/** The app already holds a seat, and the server answers its resume with `first`. */
+const sit = async (page: Page, ...first: ServerMsg[]) => {
+  const f = await fake(page, (m, reply) => { if (m.type === 'resume') [joined, ...first].forEach(reply); });
+  await page.addInitScript(() => { if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); sessionStorage.setItem('mahjong.token', 't'); } });
+  await page.goto('/');
+  if (first.length) await expect(page.getByRole('heading', { name: 'Xiamen Mahjong' }), 'past Home').toHaveCount(0);
+  return f;
+};
+const types = (f: Fake) => f.sent.filter((m) => m.type !== 'resume').map((m) => (m.type === 'act' ? m.action.type : m.type));
+const acts = (f: Fake) => types(f).filter((t) => t !== 'ready');
+/** Lets anything the page was going to send arrive. */
+const settle = (page: Page) => page.waitForTimeout(300);
+
+const end = (page: Page) => page.getByRole('dialog', { name: 'End of hand' });
+const standings = (page: Page) => page.getByRole('dialog', { name: 'Final standings' });
+const lobby: ServerMsg = { type: 'lobby', code: 'ABCDE', seats: [SEATS[0]!], you: 0 };
+
+// ---- After the match ------------------------------------------------------------------
+
+test('Rematch after the room has closed says something (the real server, closing 300 ms after the match)', async ({ page }) => {
+  let clock = 0;
+  const server = await startServer({ port: 0, timings: { turnMs: 20_000, windowMs: 8000, botMs: 1, lobbyHoldMs: 30_000, overGraceMs: 300, nextHandMs: 20_000 }, newSeed: () => 'audit-0', now: () => (clock += 1000) }); // a clock that always refills the rate limit
+  try {
+    await page.routeWebSocket(GAME_WS, (ws) => {
+      const up = new WebSocket(`ws://localhost:${server.port}`);
+      const open = new Promise((r) => { up.onopen = r; });
+      const send = (m: ClientMsg) => up.send(JSON.stringify(m));
+      ws.onMessage((raw) => void open.then(() => up.send(String(raw))));
+      ws.onClose(() => up.close());
+      up.onclose = () => void ws.close();
+      up.onmessage = ({ data }) => {
+        const m = JSON.parse(String(data)) as ServerMsg;
+        if (m.type !== 'state' || m.match.over) return ws.send(String(data));
+        // The match is played here, by the bot's picks: the page only sees its end.
+        if (m.match.ready && !m.match.ready.seats.includes(m.view.seat)) send({ type: 'ready' });
+        else if (m.view.legal.length) {
+          const { seat: _, ...action } = chooseAction(m.view);
+          send({ type: 'act', seq: m.seq, action });
+        }
+      };
+    });
+    await page.goto('/');
+    await page.getByLabel('Your name').fill('Late');
+    await page.getByRole('button', { name: 'Create room' }).click();
+    await page.getByRole('button', { name: /with bots/ }).click();
+    await end(page).getByRole('button', { name: 'See standings' }).click({ timeout: 60_000 });
+    await expect.poll(() => server.rooms.size, 'the room closed').toBe(0);
+    await expect(standings(page).locator('li').last()).toHaveCSS('opacity', '1');
+    const rematch = page.getByRole('button', { name: 'Rematch' });
+    // Any fix will do: the button gone or off, or a message after pressing it.
+    if (!(await rematch.isVisible()) || (await rematch.isDisabled())) return;
+    const before = await page.locator('body').innerText();
+    await rematch.click();
+    await expect.poll(() => page.locator('body').innerText(), { message: 'something on the page answers the press', timeout: 3000 }).not.toBe(before);
+  } finally {
+    await server.close();
+  }
+});
+
+// ---- Keyboard -------------------------------------------------------------------------
+
+for (const [name, open, after] of [
+  ['Stay (focused after Leave)', async (p: Page) => p.getByRole('button', { name: 'Leave', exact: true }).click(), (p: Page) => expect(p.getByRole('group', { name: 'Leave the match?' })).toBeHidden()],
+  ['the close button of the Rules (focused when they open)', async (p: Page) => p.getByRole('button', { name: /^Rules/ }).click(), (p: Page) => expect(p.getByRole('complementary', { name: 'Rules' })).toBeHidden()],
+] as const)
+  test(`on my turn, Enter on ${name} presses that button and discards nothing`, async ({ page }) => {
+    const f = await sit(page, stateMsg(find(myTurn), 7));
+    await expect(page.getByLabel('Your hand').locator('[aria-pressed="true"]')).toBeVisible();
+    await open(page);
+    await expect(page.locator('button:focus')).toHaveText(/Stay|✕/);
+    await page.keyboard.press('Enter');
+    await settle(page);
+    expect(acts(f)).toEqual([]);
+    await after(page);
+  });
+
+test('on my turn, Enter on a focused Win button wins, it does not throw a tile', async ({ page }) => {
+  const f = await sit(page, stateMsg(find((p) => p.st.phase.kind === 'turn' && mine(p).some((a) => a.type === 'hu')), 7));
+  await page.getByRole('button', { name: /Win/ }).focus();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => acts(f)).toEqual(['hu']);
+});
+
+test('while I pick between two Kongs, Enter does not throw a tile', async ({ page }) => {
+  const p = find(myTurn);
+  // Rigged: two concealed Kongs on offer. The page only draws what `legal` says.
+  const f = await sit(page, stateMsg(p, 7, [...mine(p), { seat: 0, type: 'anGang', tile: 0 }, { seat: 0, type: 'anGang', tile: 4 }]));
+  await page.getByRole('button', { name: /Kong/ }).focus();
+  await page.keyboard.press('k');
+  await expect(page.getByRole('group', { name: 'Choose a Kong' })).toBeVisible();
+  const hand = page.getByLabel('Your hand').locator('[aria-pressed="true"]');
+  const selected = await hand.getAttribute('aria-label');
+  await page.keyboard.press('ArrowRight'); // DESIGN.md: ← → pick, Enter confirms
+  await expect(hand, 'the hand behind stays as it was').toHaveAttribute('aria-label', selected!);
+  await page.keyboard.press('Enter');
+  await settle(page);
+  expect(f.sent.at(-1)).toMatchObject({ type: 'act', action: { type: 'anGang', tile: 4 } });
+  expect(acts(f)).not.toContain('discard');
+});
+
+test('holding Enter on Next hand deals the hand, it does not throw a tile from it', async ({ page }) => {
+  const f = await sit(page, stateMsg(find(handOver), 40));
+  f.on = (m, reply) => { if (m.type === 'ready') reply(stateMsg(find(myDeal), 41)); };
+  await expect(end(page).getByRole('button', { name: 'Next hand' })).toBeFocused();
+  await page.keyboard.down('Enter');
+  await expect(end(page)).toBeHidden();
+  await expect(page.getByLabel('Your hand').locator('[aria-pressed="true"]')).toBeVisible();
+  await page.keyboard.down('Enter'); // still held: the browser repeats the key
+  await page.keyboard.up('Enter');
+  await settle(page);
+  expect(acts(f)).toEqual([]);
+});
+
+// ---- Works today ----------------------------------------------------------------------------
+
+test('a reconnect keeps the screen: lobby, standings, and the Rules left open on the table', async ({ page }) => {
+  const f = await sit(page, lobby);
+  const back = async () => { const n = f.sent.length; await f.drop(); await expect.poll(() => f.sent.length).toBeGreaterThan(n); await settle(page); };
+  await expect(page.getByLabel('Room code ABCDE')).toBeVisible();
+  await back();
+  await expect(page.getByLabel('Room code ABCDE')).toBeVisible();
+
+  const turn = stateMsg(find(myTurn), 7);
+  f.on = (m, reply) => { if (m.type === 'resume') [joined, turn].forEach(reply); };
+  f.push(turn);
+  await page.getByRole('button', { name: /^Rules/ }).click();
+  await back();
+  await expect(page.getByRole('complementary', { name: 'Rules' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  // The page heard nothing back for its discard: the tile can be thrown again after the reconnect.
+  const tile = page.getByLabel('Your hand').locator('button').last();
+  await tile.click();
+  await back();
+  await tile.click();
+  await tile.click();
+  expect(acts(f)).toEqual(['discard', 'discard']);
+
+  const over = stateMsg(find(matchOver), 50);
+  f.on = (m, reply) => { if (m.type === 'resume') [joined, over].forEach(reply); };
+  f.push(over);
+  await end(page).getByRole('button', { name: 'See standings' }).click();
+  await back();
+  await expect(standings(page).getByRole('button', { name: 'Rematch' })).toBeEnabled();
+});
+
+test('replaced at the table: quiet until Play here, then the table as it is now', async ({ page }) => {
+  const f = await sit(page, stateMsg(find(myTurn), 7));
+  await expect(page.getByLabel('Your hand')).toBeVisible();
+  const { opened } = f;
+  f.push({ type: 'replaced' });
+  await f.drop();
+  await expect(page.getByText("You're playing in another tab")).toBeVisible();
+  await page.keyboard.press('ArrowLeft'); // no hand is listening
+  await page.waitForTimeout(1500); // longer than the first reconnect wait
+  expect(f.opened, 'it does not reconnect by itself').toBe(opened);
+  f.on = (m, reply) => { if (m.type === 'resume') [joined, stateMsg(find(handOver), 40)].forEach(reply); };
+  await page.keyboard.press('Enter'); // Play here has the focus
+  await expect(end(page)).toBeVisible();
+});
+
+test.describe('phone', () => {
+  test.use(phone(667, 320));
+  test('a double tap on Leave never leaves: it lands on Stay or on the question', async ({ page }) => {
+    const f = await sit(page, stateMsg(find(myTurn), 7));
+    const b = (await page.getByRole('button', { name: 'Leave', exact: true }).boundingBox())!;
+    for (let i = 0; i < 2; i++) { await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2); await page.waitForTimeout(120); }
+    await settle(page);
+    await expect(page.getByLabel('Your hand')).toBeVisible();
+    expect(acts(f)).toEqual([]);
+  });
+});
