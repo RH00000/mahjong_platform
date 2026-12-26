@@ -61,6 +61,7 @@ export interface RoomHooks {
 type Timer = ReturnType<typeof setTimeout>;
 
 const SEATS: Seat[] = [0, 1, 2, 3];
+const newSeed = (): string => randomBytes(16).toString('hex');
 
 /** Another seat's 暗杠 hides its tile. Everything else in an event is public. */
 const eventFor = (ev: GameEvent | null, seat: Seat): GameEvent | null =>
@@ -78,7 +79,7 @@ export class Room {
   private outcomes: HandOutcome[] = [];
   /** Each hand's actions, for Postgres. */
   private hands: Action[][] = [];
-  /** Matches started in this room, so a rematch gets its own seed. */
+  /** Matches started in this room. */
   private matchNo = 0;
   /** Goes up at every new decision point; a client must echo the one it acted on. Counts from 1 in each match. */
   private seq = 0;
@@ -107,7 +108,7 @@ export class Room {
     private readonly timings: Timings,
     private readonly hooks: RoomHooks,
     /** A seed, or (tests only) a hand-built first hand for deals seeded play never reaches; those aren't stored. */
-    private readonly game: string | GameState = randomBytes(16).toString('hex'),
+    private readonly game: string | GameState = newSeed(),
     private readonly store: Store | null = null,
   ) {}
 
@@ -271,12 +272,11 @@ export class Room {
     return this.startMatch();
   }
 
-  /** A new match: the room's seed for the first, `${seed}#n` for a rematch. */
+  /** A new match: the room's seed for the first, a fresh random one for a rematch. The first is public once it's over (GET /games/:id), so nothing may follow from it. */
   private async startMatch(): Promise<void> {
     const g = this.game;
     const rigged = typeof g === 'string' || this.matchNo > 0 ? null : g;
-    const base = typeof g === 'string' ? g : 'rigged';
-    const seed = this.matchNo ? `${base}#${this.matchNo}` : base;
+    const seed = this.matchNo ? newSeed() : typeof g === 'string' ? g : 'rigged';
     this.matchNo++;
     if (this.overTimer) clearTimeout(this.overTimer);
     this.overTimer = null;

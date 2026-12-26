@@ -85,6 +85,26 @@ const game = async (port: number, id: string) => {
 };
 
 describe('hidden tiles', () => {
+  it('a rematch cannot be computed from the finished match at GET /games/:id', async () => {
+    const s = await boot();
+    const cs = await table(s.port, ['p0', 'p1', 'p2', 'p3']);
+    await playOut(cs);
+    const over = cs[0]!.states().find((m) => m.match.over)!;
+    let g = await game(s.port, over.match.id!);
+    await vi.waitFor(async () => expect((g = await game(s.port, over.match.id!)).status).toBe(200));
+
+    // What any player can do now, before the rematch is dealt.
+    const predicted = dealHand(startMatch(`${g.body.seed}#1`)).players.map((p) => p.hand);
+    for (const c of cs) {
+      c.auto = false;
+      c.msgs = [];
+    }
+    for (const c of cs) c.send({ type: 'ready' });
+    const deals = (await Promise.all(cs.map((c) => c.waitFor((m) => m.type === 'state' && !m.match.over && m.seq === 1)))) as StateMsg[];
+    const known = deals.filter((d, i) => JSON.stringify(d.view.hand) === JSON.stringify(predicted[i])).length;
+    expect(known, 'rematch hands predicted exactly').toBe(0);
+  });
+
   it.each(['leak-1', 'leak-2', 'leak-3'])('4 sockets, whole match %s: every message to every seat holds only what that seat may know', async (seed) => {
     const s = await boot({ newSeed: () => seed });
     const cs = await table(s.port, ['p0', 'p1', 'p2', 'p3']);
