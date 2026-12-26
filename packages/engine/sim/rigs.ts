@@ -256,18 +256,19 @@ export const RIGS: Record<string, Recipe> = {
     return { hands: [w, [...t1, ...pool.junk(15, no)], [...t2, ...pool.junk(15, no)], pool.junk(16, no)],
       leans: [{ bot: 'shanten', drop: [gold], refuse: ['opening'] }, sit({ drop: [t] }), sit({ drop: [t] }), sit()] };
   },
-  /** robGang, but the waiter turns the 抢杠 down, or has just thrown the gold they drew. */
+  /** robGang, but the waiter turns the 抢杠 down, has just thrown the gold they drew, or is in 游金. */
   robGangRefused: (rng, pool, gold) => {
     const t = middle(rng);
     if (Math.abs(gold - t) < 3) throw new NoRoom();
     const no = [t, gold];
     const [mine, fourth] = pool.take(t, t);
     const ponger = [...pool.take(t, t), ...pool.junk(14, no)];
-    const x = [...pool.take(t + 1, t + 2), ...pool.sets(4, no), ...pool.pair(no)];
-    const throwsGold = rng.nextInt(2) === 1;
+    const how = rng.nextInt(3); // 0 turns it down, 1 throws a gold first, 2 is in 游金
+    const throwsGold = how === 1;
+    const x = how === 2 ? [...pool.sets(5, no), ...pool.take(gold)] : [...pool.take(t + 1, t + 2), ...pool.sets(4, no), ...pool.pair(no)];
     return { hands: [[mine!, ...pool.junk(16, no)], x, ponger, pool.junk(16, no)],
       heads: [...pool.junk(2, no), ...(throwsGold ? pool.take(gold) : pool.junk(1, no)), fourth!],
-      leans: [sit({ drop: [t] }), throwsGold ? sit({ drop: [gold] }) : sit({ refuse: ['opening', 'discard', 'self', 'rob'] }), { bot: 'hoarder', prefer: ['peng', 'jiaGang'], refuse: ['opening'] }, sit()] };
+      leans: [sit({ drop: [t] }), how === 2 ? { bot: 'chaser', refuse: ['opening', 'self'] } : throwsGold ? sit({ drop: [gold] }) : sit({ refuse: ['opening', 'discard', 'self', 'rob'] }), { bot: 'hoarder', prefer: ['peng', 'jiaGang'], refuse: ['opening'] }, sit()] };
   },
   /** Holds ttt(t+1)(t+2), turns the win on t down, 碰s it and adds the 4th in the same turn. */
   skipThenJiaGang: (rng, pool, gold) => {
