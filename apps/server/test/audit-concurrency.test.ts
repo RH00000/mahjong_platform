@@ -1,0 +1,344 @@
+/**
+ * Audit, concurrency: messages, timers and drops racing each other and a slow store.
+ * Tests under "BUG" assert the correct behavior and are red on the audited code.
+ */
+import { chooseAction, dealHand, legalActions, startMatch, viewFor, type Action, type GameState, type Seat } from '@mahjong/engine';
+import { pino } from 'pino';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ClientAction, ServerMsg } from '../src/protocol.js';
+import { replayMatch, step } from '../src/replay.js';
+import { DEFAULT_TIMINGS, Room, type Conn } from '../src/room.js';
+import { startServer, type RunningServer } from '../src/server.js';
+import type { LiveGame, Store } from '../src/store.js';
+import { build, J258, J369 } from '../../../packages/engine/test/game-helpers.js';
+import { Client, type StateMsg } from './net.js';
+
+const T = DEFAULT_TIMINGS;
+const SEATS: Seat[] = [0, 1, 2, 3];
+const noSeat = ({ seat: _, ...a }: Action) => a as ClientAction;
+
+class FakeConn implements Conn {
+  msgs: ServerMsg[] = [];
+  closed = false;
+  send(m: ServerMsg) { this.msgs.push(m); }
+  close() { this.closed = true; }
+  states() { return this.msgs.filter((m): m is StateMsg => m.type === 'state'); }
+  last() { return this.states().at(-1); }
+  errors() { return this.msgs.flatMap((m) => (m.type === 'error' ? [m.reason] : [])); }
+  token() {
+    const j = this.msgs.find((m) => m.type === 'joined');
+    if (j?.type !== 'joined') throw new Error('never joined');
+    return j.token;
+  }
+}
+
+type Op = 'start' | 'append' | 'finish';
+/** Redis in memory (same JSON log). `hold(op)` true: that write waits until `release()`. */
+const gated = () => {
+  const s = {
+    hold: (_: Op): boolean => false,
+    fail: (_: Op): boolean => false,
+    waiting: [] as (() => void)[],
+    game: null as (Omit<LiveGame, 'actions'> & { log: string[] }) | null,
+    finished: [] as Action[][][],
+    actions: () => s.game!.log.map((a) => JSON.parse(a) as Action),
+    release: () => { for (const go of s.waiting.splice(0)) go(); },
+    store: null as unknown as Store,
+  };
+  const wait = async (op: Op) => {
+    if (s.hold(op)) await new Promise<void>((go) => s.waiting.push(go));
+    if (s.fail(op)) throw new Error(`${op}: store is down`);
+  };
+  s.store = {
+    start: async (g) => { await wait('start'); s.game = { ...g, log: [] }; },
+    append: async (_c, a) => { await wait('append'); s.game!.log.push(JSON.stringify(a)); },
+    finish: async (m) => { await wait('finish'); s.finished.push(m.hands); },
+    live: async () => [], get: async () => null, visit: async () => {}, close: async () => {},
+    ping: () => ({ redis: Promise.resolve(), postgres: Promise.resolve() }),
+  };
+  return s;
+};
+
+let closed: Room[] = [];
+let failures: string[] = [];
+const log = pino({ level: 'error' }, { write: (l: string) => failures.push(l) });
+const makeRoom = (seed: string | GameState, store: Store | null = null) =>
+  new Room('TEST1', T, { onJoin: () => {}, onClose: (r) => closed.push(r), onMove: () => {}, log }, seed, store);
+/** Lets everything already due run, without waiting for the queue to empty (it can't while a write is held). */
+const flush = () => vi.advanceTimersByTimeAsync(0);
+const settle = async (room: Room, ms = 0) => {
+  await vi.advanceTimersByTimeAsync(ms);
+  await room.idle();
+};
+const fullRoom = async (seed: string | GameState, store: Store | null = null) => {
+  const room = makeRoom(seed, store);
+  const conns = SEATS.map(() => new FakeConn());
+  conns.forEach((c, i) => room.join(`p${i}`, c));
+  await settle(room);
+  return { room, conns };
+};
+/** Everyone plays the bot's moves and readies up until the match is over. */
+const playMatch = async (room: Room, conns: FakeConn[]) => {
+  for (let n = 0; n < 20_000; n++) {
+    const c = conns.find((x) => x.last()!.view.legal.length);
+    if (c) room.act(c, c.last()!.seq, noSeat(chooseAction(c.last()!.view)));
+    else if (conns[0]!.last()!.match.over) return;
+    else for (const x of conns) room.readyUp(x);
+    await flush(); // not idle(): a held write would block it
+  }
+  throw new Error('no end');
+};
+/** mulberry32: this file's own seeded randomness. */
+const rng = (a: number) => () => {
+  a = (a + 0x6d2b79f5) | 0;
+  let t = Math.imul(a ^ (a >>> 15), 1 | a);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
+};
+
+const fake = () => {
+  beforeEach(() => { vi.useFakeTimers(); closed = []; failures = []; });
+  afterEach(() => vi.useRealTimers());
+};
+
+describe('the 60 s close', () => {
+  fake();
+
+  it('a rematch voted 1 ms before it is safe, however long the new match takes to save', async () => {
+    const g = gated();
+    const { room, conns } = await fullRoom('m1', g.store);
+    await playMatch(room, conns);
+    await settle(room, T.overGraceMs - 1);
+    g.hold = (op) => op === 'start';
+    for (const c of conns) {
+      room.readyUp(c);
+      await flush(); // each vote is its own socket event, so its job runs before any timer can fire
+    }
+    await vi.advanceTimersByTimeAsync(2 * T.overGraceMs);
+    expect(g.waiting.length).toBe(1);
+    g.release();
+    await settle(room);
+    expect(conns[0]!.last()!.match.over).toBe(false);
+    expect(closed.length).toBe(0);
+  });
+});
+
+const perms = <X,>(xs: X[]): X[][] => (xs.length < 2 ? [xs] : xs.flatMap((x, i) => perms(xs.filter((_, k) => k !== i)).map((p) => [x, ...p])));
+const RANK: Partial<Record<Action['type'], number>> = { hu: 3, peng: 2, mingGang: 2, chi: 1 };
+
+describe('claims', () => {
+  fake();
+
+  it('whatever order the answers arrive in, 胡 > 碰/杠 > 吃 wins, ties go to the seat closest after the discarder', async () => {
+    const seen = { pairs: 0, hu: 0, huTie: 0 };
+    const states: { why: string; st: GameState }[] = [];
+    for (let i = 0; i < 150; i++) {
+      const seed = `c${i}`;
+      let st = dealHand(startMatch(seed));
+      while (st.phase.kind !== 'over') {
+        if (st.phase.kind === 'claim' && st.phase.waiting.length > 1) states.push({ why: `seed ${seed}`, st });
+        const r = step(st, chooseAction(viewFor(st, legalActions(st)[0]!.seat)));
+        if (!r.ok) throw new Error(r.reason);
+        st = r.state;
+      }
+    }
+    // Two seats that can both 胡 one discard (rare in seeded play), from every discarder.
+    for (const from of SEATS) {
+      const hands = ['', '', '', ''] as [string, string, string, string];
+      ['3p' + J369, '123456789m12p123s77s', J258, '123456789m45p123s44s'].forEach((h, k) => (hands[(from + k) % 4] = h));
+      const st = build({ hands, turn: from, drew: true });
+      const r = step(st, { seat: from, type: 'discard', tile: st.players[from]!.hand[0]! });
+      if (!r.ok) throw new Error(r.reason);
+      states.push({ why: `rigged ${from}`, st: r.state });
+    }
+    for (const { why, st } of states) {
+      const ph = st.phase;
+      if (ph.kind !== 'claim') throw new Error('unreachable');
+      const dist = (s: Seat) => (s - ph.from + 4) % 4;
+      const answers = ph.waiting.map((s) => legalActions(st).filter((a) => a.seat === s && a.type !== 'pass').sort((a, b) => RANK[b.type]! - RANK[a.type]!)[0]!);
+      const best = answers.slice().sort((a, b) => RANK[b.type]! - RANK[a.type]! || dist(a.seat) - dist(b.seat))[0]!;
+      seen.pairs++;
+      const hus = answers.filter((a) => a.type === 'hu').length;
+      if (hus) seen.hu++;
+      if (hus > 1) seen.huTie++;
+      const ends = new Set<string>();
+      for (const order of perms(answers)) {
+        const { room, conns } = await fullRoom(st);
+        for (const a of order) for (const _ of [0, 1]) room.act(conns[a.seat]!, 1, noSeat(a)); // each one a double click
+        await settle(room);
+        const at = `${why}, order ${order.map((a) => `${a.seat}:${a.type}`)}`;
+        for (const c of conns) expect(c.last(), at).toMatchObject({ seq: 2, event: best });
+        ends.add(JSON.stringify(conns.map((c) => c.last()!.view)));
+        await room.stop();
+      }
+      expect(ends.size, why).toBe(1);
+    }
+    expect(seen.pairs).toBeGreaterThan(20);
+    expect(seen.hu).toBeGreaterThan(0);
+    expect(seen.huTie).toBeGreaterThan(0);
+  }, 120_000);
+
+  it('an answer and the timer in the same instant: whichever is queued first counts, once', async () => {
+    let n = 0;
+    for (let i = 0; n < 20; i++) {
+      const seed = `x${i}`;
+      const g = gated();
+      const { room, conns } = await fullRoom(seed, g.store);
+      for (let k = 0; k < i % 40; k++) {
+        const c = conns.find((x) => x.last()!.view.legal.length);
+        if (!c) break;
+        room.act(c, c.last()!.seq, noSeat(chooseAction(c.last()!.view)));
+        await settle(room);
+      }
+      const c = conns.find((x) => x.last()!.view.legal.length);
+      if (!c) continue;
+      const s = c.last()!;
+      const before = g.actions().length;
+      const deciding = conns.filter((x) => x.last()!.view.legal.length).length;
+      const mine = s.view.legal.at(-1)!;
+      const full = s.view.phase.kind === 'turn' ? T.turnMs : T.windowMs;
+      if (i % 2) room.act(c, s.seq, noSeat(mine));
+      vi.advanceTimersByTime(full); // synchronous: queues every expired decision behind (or ahead of) the click
+      if (!(i % 2)) room.act(c, s.seq, noSeat(mine));
+      await settle(room);
+      const added = g.actions().slice(before);
+      const why = `seed ${seed}`;
+      expect(added.filter((a) => a.seat === s.view.seat).length, why).toBeLessThanOrEqual(1);
+      expect(added.length, why).toBeLessThanOrEqual(deciding);
+      if (i % 2) expect(added[0], why).toEqual(mine);
+      else expect(c.errors().length, why).toBe(1); // too late, and told so
+      expect(c.last()!.seq, why).toBe(s.seq + 1);
+      await room.stop();
+      n++;
+    }
+  });
+});
+
+describe('random interleavings', () => {
+  fake();
+
+  it('the table always moves on, every seat sees the same position, and the saved log replays to it', async () => {
+    const seen = { acts: 0, held: 0, drops: 0, resumes: 0, hands: 0, allGone: 0, over: 0, checks: 0 };
+    for (let i = 0; i < Number(process.env.AUDIT_RUNS ?? 40); i++) {
+      const seed = `mix${i}`;
+      const r = rng(i);
+      const pick = <X,>(xs: readonly X[]): X => xs[Math.floor(r() * xs.length)]!;
+      const g = gated();
+      g.hold = () => r() < 0.3;
+      const room = makeRoom(seed, g.store);
+      const conns = SEATS.map(() => new FakeConn());
+      const strangers: FakeConn[] = [];
+      const all: FakeConn[] = [...conns];
+      const up = [true, true, true, true];
+      const n = 1 + (i % 4); // humans
+      const quiet = async () => {
+        const hold = g.hold;
+        g.hold = () => false;
+        g.release();
+        await room.idle();
+        g.hold = hold;
+      };
+      const over = () => closed.includes(room) || conns.slice(0, n).some((c) => c.last()?.match.over);
+      const check = () => {
+        const live = replayMatch(seed, g.actions());
+        const st = live.hands.at(-1)!;
+        for (let s = 0; s < n; s++) {
+          if (!up[s]) continue;
+          const m = conns[s]!.last()!;
+          // Between hands the live room is one deal behind or level, never ahead of the log.
+          const dealt = m.seq === live.seq + 1 && st.outcome;
+          const want = dealt ? dealHand(live.match) : st.state;
+          expect(m.seq, `seed ${seed}, seat ${s}`).toBe(dealt ? live.seq + 1 : live.seq);
+          expect(m.view, `seed ${seed}, seat ${s}, seq ${m.seq}`).toEqual(viewFor(want, s as Seat));
+        }
+        seen.checks++;
+      };
+      const resume = (s: number) => {
+        const c = new FakeConn();
+        room.resume(conns[s]!.token(), c);
+        all.push(c);
+        conns[s] = c;
+        up[s] = true;
+      };
+
+      for (let s = 0; s < n; s++) {
+        room.join(`p${s}`, conns[s]!);
+        if (r() < 0.3) await flush();
+      }
+      if (n < 4) for (let k = 0; k < 2; k++) room.fillBots(conns[k % n]!);
+      await quiet();
+
+      for (let k = 0; k < 500 && !over(); k++) {
+        const s = Math.floor(r() * n);
+        const c = conns[s]!;
+        const x = r();
+        const m = c.last();
+        if (x < 0.55) {
+          // Whoever can decide, mostly; sometimes an old view, a double click, or both.
+          const who = conns.slice(0, n).find((y, q) => up[q] && y.last()?.view.legal.length) ?? c;
+          const st = r() < 0.1 ? pick(who.states().length ? who.states() : [m]) : who.last();
+          const a = st?.view.legal.length ? (r() < 0.8 ? chooseAction(st.view) : pick(st.view.legal)) : { seat: 0 as Seat, type: 'pass' as const };
+          for (let d = r() < 0.2 ? 2 : 1; d > 0; d--) room.act(who, st?.seq ?? 0, noSeat(a));
+          seen.acts++;
+        } else if (x < 0.65) for (const y of conns.slice(0, n)) { if (r() < 0.8) room.readyUp(y); }
+        else if (x < 0.68) {
+          const y = new FakeConn();
+          strangers.push(y);
+          room.join('late', y);
+        } else if (x < 0.70) room.fillBots(c);
+        else if (x < 0.75) {
+          if (up[s] && c.msgs.some((y) => y.type === 'joined')) {
+            room.disconnect(c);
+            up[s] = false;
+            seen.drops++;
+            if (!up.slice(0, n).some(Boolean)) seen.allGone++;
+          }
+        } else if (x < 0.82) {
+          if (c.msgs.some((y) => y.type === 'joined') && (!up[s] || r() < 0.2)) {
+            resume(s);
+            seen.resumes++;
+          }
+        } else if (x < 0.95) await vi.advanceTimersByTimeAsync(pick([1, 100, T.botMs, T.botMs, T.windowMs - 1, T.windowMs, T.turnMs]));
+        else {
+          if (g.waiting.length) seen.held++;
+          g.release();
+        }
+        if (r() < 0.6) await flush();
+        if (r() < 0.05) {
+          await quiet();
+          if (!over()) check();
+        }
+      }
+      await quiet();
+      if (!over()) {
+        // Nobody clicks any more: the clocks alone must move every table on, whatever the storm left behind.
+        g.hold = () => false;
+        for (let s = 0; s < n; s++) if (!up[s] && s === 0) resume(s);
+        await settle(room);
+        if (!up.slice(0, n).some(Boolean)) resume(0);
+        const watcher = up.findIndex((u, q) => u && q < n);
+        for (let k = 0; k < 8 && !over(); k++) {
+          const was = conns[watcher]!.last()!.seq;
+          await settle(room, T.turnMs);
+          expect(conns[watcher]!.last()!.seq, `seed ${seed}: stuck at ${was}`).toBeGreaterThan(was);
+          if (!over()) check();
+        }
+      }
+      if (over()) {
+        seen.over++;
+        expect(replayMatch(seed, g.actions()).match.over, `seed ${seed}: closed before the end`).toBe(true);
+        expect(g.finished.map((h) => h.flat()), `seed ${seed}`).toEqual([g.actions()]);
+      }
+      seen.hands += replayMatch(seed, g.actions()).hands.length;
+      for (const c of all) {
+        const seqs = c.states().map((m) => m.seq);
+        expect(seqs, `seed ${seed}: seq went back`).toEqual(seqs.slice().sort((a, b) => a - b));
+      }
+      for (const y of strangers) expect(y.msgs, `seed ${seed}`).toEqual([{ type: 'error', reason: 'the match has already started' }]);
+      expect(failures, `seed ${seed}`).toEqual([]);
+      await room.stop();
+    }
+    if (process.env.AUDIT_RUNS) console.log(seen);
+    for (const [k, v] of Object.entries(seen)) expect(v, k).toBeGreaterThan(0);
+  }, 600_000);
+});

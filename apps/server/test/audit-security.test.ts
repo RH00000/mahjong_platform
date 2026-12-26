@@ -1,0 +1,194 @@
+/**
+ * Audit: cheating and security. Every test states the correct behaviour, so a red one is a proven bug.
+ * Real sockets, HTTP, Postgres and Redis; the crash tests run the real main.ts as a child process.
+ */
+import { spawn, type ChildProcess } from 'node:child_process';
+import { connect as tcp, createServer as tcpServer, type AddressInfo } from 'node:net';
+import { createRng, dealHand, legalActions, setup, startMatch, tileType } from '@mahjong/engine';
+import { Redis } from 'ioredis';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { makeLogger } from '../src/log.js';
+import { replayMatch, type Frame } from '../src/replay.js';
+import { DEFAULT_TIMINGS, type Timings } from '../src/room.js';
+import { startServer, type Limits, type RunningServer } from '../src/server.js';
+import { openStore, type FinishedMatch, type Store } from '../src/store.js';
+import { Client, isMatchOver, type StateMsg } from './net.js';
+
+const DB = process.env.TEST_DATABASE_URL ?? 'postgres://mahjong:mahjong@localhost:5432/mahjong_test';
+const REDIS = process.env.TEST_REDIS_URL ?? 'redis://localhost:6379/1';
+
+let store: Store;
+let server: RunningServer | null = null;
+let clients: Client[] = [];
+let child: ChildProcess | null = null;
+
+beforeEach(async () => {
+  store = await openStore({ databaseUrl: DB, redisUrl: REDIS });
+  const r = new Redis(REDIS);
+  await r.flushdb();
+  r.disconnect();
+});
+afterEach(async () => {
+  for (const c of clients) c.ws.terminate();
+  clients = [];
+  await server?.close();
+  server = null;
+  await store.close();
+  const p = child;
+  child = null;
+  if (p && p.exitCode === null) {
+    const gone = new Promise((r) => p.once('exit', r));
+    p.stdin!.end();
+    await gone;
+  }
+});
+
+/** `newSeed` undefined = the server's own random seeds, as in production. */
+const boot = async (o: { newSeed?: () => string; timings?: Partial<Timings>; st?: Store; limits?: Limits } = {}) => {
+  let t = 0;
+  server = await startServer({ port: 0, timings: { ...DEFAULT_TIMINGS, botMs: 0, ...o.timings }, newSeed: o.newSeed, store: o.st ?? store, limits: o.limits, now: () => (t += 1000) });
+  return server;
+};
+const connect = async (port: number) => {
+  const c = new Client(port);
+  clients.push(c);
+  await c.open();
+  return c;
+};
+/** Humans in seats 0..n-1, bots after them, match started. */
+const table = async (port: number, names: string[]) => {
+  const cs: Client[] = [];
+  let code = '';
+  for (const name of names) {
+    const c = await connect(port);
+    c.send(code ? { type: 'join', code, name } : { type: 'create', name });
+    const j = await c.waitFor((m) => m.type === 'joined');
+    if (j.type === 'joined') code = j.code;
+    cs.push(c);
+  }
+  if (names.length < 4) cs[0]!.send({ type: 'fillBots' });
+  await Promise.all(cs.map((c) => c.waitFor((m) => m.type === 'state')));
+  return cs;
+};
+/** Everyone plays the bot's moves until the match is over. */
+const playOut = async (cs: Client[]) => {
+  for (const c of cs) {
+    c.auto = true;
+    const s = c.states().at(-1)!;
+    if (s.view.legal.length) c.act(s);
+  }
+  await Promise.all(cs.map((c) => c.waitFor(isMatchOver)));
+};
+const game = async (port: number, id: string) => {
+  const r = await fetch(`http://localhost:${port}/games/${id}`);
+  return { status: r.status, body: (await r.json()) as FinishedMatch };
+};
+
+describe('hidden tiles', () => {
+  it.each(['leak-1', 'leak-2', 'leak-3'])('4 sockets, whole match %s: every message to every seat holds only what that seat may know', async (seed) => {
+    const s = await boot({ newSeed: () => seed });
+    const cs = await table(s.port, ['p0', 'p1', 'p2', 'p3']);
+    await playOut(cs);
+    const id = cs[0]!.states().at(-1)!.match.id!;
+    await vi.waitFor(async () => expect((await game(s.port, id)).status).toBe(200));
+    const { body } = await game(s.port, id);
+    const frames = new Map<number, Frame>(replayMatch(body.seed, body.hands.flat()).hands.flatMap((h) => h.frames).map((f) => [f.seq, f]));
+    const seen = { hiddenKong: 0, claim: 0, own: 0 };
+
+    cs.forEach((c, seat) => {
+      const why = (m: StateMsg) => `seed ${seed} seat ${seat} seq ${m.seq}`;
+      // Besides these, only "stale": an answer to a window that a better claim had just closed.
+      expect(c.msgs.filter((m) => !['joined', 'lobby', 'state'].includes(m.type) && !(m.type === 'error' && m.reason.startsWith('stale'))), `seed ${seed}`).toEqual([]);
+      expect(JSON.stringify(c.msgs)).not.toContain(seed);
+      const perSeq = new Map<number, number>();
+      for (const m of c.states()) {
+        const st = frames.get(m.seq)!.state;
+        const over = st.phase.kind === 'over';
+        perSeq.set(m.seq, (perSeq.get(m.seq) ?? 0) + 1);
+        expect(Object.keys(m).sort(), why(m)).toEqual(['event', 'match', 'seats', 'seq', 'timeLeftMs', 'type', 'view']);
+        // Every tile id anywhere in the message, against the ones this seat can see on the real table.
+        const visible = new Set<number>([
+          st.goldIndicator, ...st.players[seat]!.hand,
+          ...st.players.flatMap((p, i) => [...p.flowers, ...p.discards, ...p.melds.flatMap((x) => (x.kind === 'anGang' && i !== seat && !over ? [] : x.tiles))]),
+          ...(st.phase.kind === 'claim' ? [st.phase.tile] : []),
+          ...(over ? st.players.flatMap((p) => p.hand) : []),
+        ]);
+        const ids: number[] = [];
+        const walk = (x: unknown, key = ''): void => {
+          if (Array.isArray(x)) x.forEach((y) => walk(y, key));
+          else if (x && typeof x === 'object') for (const [k, y] of Object.entries(x)) walk(y, k);
+          else if (typeof x === 'number' && ['hand', 'hands', 'tile', 'tiles', 'flowers', 'discards', 'goldIndicator'].includes(key)) ids.push(x);
+        };
+        walk(m.view);
+        walk(m.event);
+        expect(ids.filter((t) => !visible.has(t)), why(m)).toEqual([]);
+        expect(m.view.gold, why(m)).toBe(tileType(st.goldIndicator));
+        // Whose decision it is: only your own, and no clock that gives away someone else's.
+        expect(m.view.legal.every((a) => a.seat === seat), why(m)).toBe(true);
+        const mine = legalActions(st).some((a) => a.seat === seat);
+        if (!over && !mine) expect(m.timeLeftMs, why(m)).toBeNull();
+        if (mine) seen.own++;
+        if (!over) expect(m.view.phase, why(m)).not.toHaveProperty('waiting');
+        if (st.phase.kind === 'claim') seen.claim++;
+        m.view.players.forEach((p, i) => p.melds.forEach((x) => {
+          if (x.kind !== 'anGang' || i === seat || over) return;
+          expect(x.tiles, why(m)).toBeNull();
+          seen.hiddenKong++;
+        }));
+        if (m.event?.type === 'anGang' && m.event.seat !== seat) expect(m.event.tile, why(m)).toBeNull();
+      }
+      // A second state for the same decision point goes only to a seat that answered in that window.
+      for (const [seq, n] of perSeq) {
+        const st = frames.get(seq)!.state;
+        if (n > 1 && st.phase.kind !== 'over') expect(legalActions(st).some((a) => a.seat === seat), `seed ${seed} seat ${seat} seq ${seq}`).toBe(true);
+      }
+    });
+    expect(seen.claim).toBeGreaterThan(0);
+    expect(seen.own).toBeGreaterThan(0);
+  });
+});
+
+/** One WebSocket client as raw TCP, so several messages arrive in one packet. Mask 0 leaves the text as is. */
+const frame = (m: unknown) => {
+  const b = Buffer.from(JSON.stringify(m));
+  return Buffer.concat([Buffer.from([0x81, 0x80 | b.length, 0, 0, 0, 0]), b]);
+};
+const rawClient = async (port: number, msgs: unknown[]) => {
+  const sock = tcp(port, 'localhost');
+  let got = '';
+  sock.on('data', (d) => (got += d.toString('latin1')));
+  sock.on('error', () => {});
+  sock.write('GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n');
+  await vi.waitFor(() => expect(got).toContain('101 Switching'));
+  sock.write(Buffer.concat(msgs.map(frame)));
+  await vi.waitFor(() => expect(got).toContain('"joined"'));
+  return { gone: () => new Promise<void>((r) => { sock.once('close', () => r()); sock.destroy(); }) };
+};
+
+/** The real `pnpm start`, on a free port, without Sentry. */
+const startMain = async () => {
+  const p = spawn(process.execPath, ['--import', 'tsx', 'src/main.ts'], {
+    env: { ...process.env, VITEST: '', NODE_ENV: 'production', PORT: '0', EXIT_ON_STDIN_END: '1', SENTRY_DSN: '', DATABASE_URL: DB, REDIS_URL: REDIS },
+  });
+  child = p;
+  let out = '';
+  p.stderr!.on('data', (d) => (out += d));
+  const port = await new Promise<number>((res, rej) => {
+    p.stdout!.on('data', (d) => {
+      out += d;
+      const m = /mahjong server on ws:\/\/localhost:(\d+)/.exec(out);
+      if (m) res(Number(m[1]));
+    });
+    p.once('exit', () => rej(new Error(`main.ts did not start: ${out}`)));
+  });
+  return { p, port };
+};
+const raw = (port: number, method: string, target: string) =>
+  new Promise<string>((res) => {
+    const c = tcp(port, 'localhost', () => c.write(`${method} ${target} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`));
+    let got = '';
+    c.on('data', (d) => (got += d));
+    c.on('error', () => {});
+    c.on('close', () => res(got.split('\r\n')[0]!));
+  });
+
