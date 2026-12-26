@@ -185,6 +185,21 @@ const rawClient = async (port: number, msgs: unknown[]) => {
   return { gone: () => new Promise<void>((r) => { sock.once('close', () => r()); sock.destroy(); }) };
 };
 
+describe('a socket that sends a second message before its join is answered', () => {
+  it.each([
+    ['control: create alone', []],
+    ['create, then junk in the same packet', [{ type: 'junk' }]],
+    ['create, then create again in the same packet', [{ type: 'create', name: 'x' }]],
+  ])('%s: once it is gone, its rooms close and the IP can open rooms again', async (_, extra) => {
+    const s = await boot({ timings: { lobbyHoldMs: 1 } });
+    for (let i = 0; i < 4; i++) await (await rawClient(s.port, [{ type: 'create', name: 'x' }, ...extra])).gone();
+    await vi.waitFor(() => expect(s.rooms.size, 'rooms still open with nobody connected').toBe(0));
+    const c = await connect(s.port);
+    c.send({ type: 'create', name: 'friend' });
+    expect((await c.waitFor((m) => m.type === 'joined' || m.type === 'error')).type).toBe('joined');
+  });
+});
+
 describe('names', () => {
   // The name is refused, or the match is saved: never accepted and then lost.
   it.each([['a normal one', 'Ann'], ['a NUL character', 'A\u0000'], ['half an emoji', 'A\ud83d']])('%s does not stop the match from being saved', async (_, name) => {

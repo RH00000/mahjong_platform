@@ -179,6 +179,63 @@ describe('the 60 s close', () => {
   });
 });
 
+describe('an error while a join or resume is still queued', () => {
+  let server: RunningServer | null = null;
+  let clients: Client[] = [];
+  const boot = async (store?: Store) => {
+    let t = 0;
+    server = await startServer({ port: 0, timings: { ...T, lobbyHoldMs: 0 }, newSeed: () => 's1', now: () => (t += 1000), store, log });
+    return server.port;
+  };
+  const connect = async (port: number) => {
+    const c = new Client(port);
+    clients.push(c);
+    await c.open();
+    return c;
+  };
+  const spin = async () => { for (let i = 0; i < 300; i++) await new Promise((r) => setImmediate(r)); };
+  afterEach(async () => {
+    for (const c of clients) c.ws.terminate();
+    clients = [];
+    await server?.close();
+    server = null;
+  });
+
+  it('two resumes on one socket behind a slow save: the seat it gets back is usable', async () => {
+    const g = gated();
+    const port = await boot(g.store);
+    const cs = [await connect(port)];
+    cs[0]!.send({ type: 'create', name: 'p0' });
+    const j = await cs[0]!.waitFor((m) => m.type === 'joined');
+    if (j.type !== 'joined') throw new Error('unreachable');
+    for (const i of [1, 2, 3]) {
+      const c = await connect(port);
+      c.send({ type: 'join', code: j.code, name: `p${i}` });
+      await c.waitFor((m) => m.type === 'joined');
+      cs.push(c);
+    }
+    await Promise.all(cs.map((c) => c.waitFor((m) => m.type === 'state')));
+    const mover = cs.find((c) => c.states().at(-1)!.view.legal.length)!;
+    const other = cs.find((c) => c !== mover)!;
+    const tok = other.msgs.find((m) => m.type === 'joined') as Extract<ServerMsg, { type: 'joined' }>;
+    g.hold = (op) => op === 'append';
+    mover.act(mover.states().at(-1)!);
+    await spin();
+    const tab = await connect(port);
+    tab.send({ type: 'resume', token: tok.token });
+    tab.send({ type: 'resume', token: tok.token });
+    await tab.waitFor((m) => m.type === 'error'); // 'already in a room'
+    g.hold = () => false;
+    g.release();
+    await tab.waitFor((m) => m.type === 'state');
+    const n = tab.msgs.length;
+    tab.send({ type: 'ready' }); // any in-room message: the room itself should answer
+    await tab.waitFor((m) => tab.msgs.indexOf(m) >= n && m.type === 'error');
+    expect(tab.msgs.slice(n)).toContainEqual({ type: 'error', reason: 'nothing to be ready for' });
+  });
+
+});
+
 const perms = <X,>(xs: X[]): X[][] => (xs.length < 2 ? [xs] : xs.flatMap((x, i) => perms(xs.filter((_, k) => k !== i)).map((p) => [x, ...p])));
 const RANK: Partial<Record<Action['type'], number>> = { hu: 3, peng: 2, mingGang: 2, chi: 1 };
 

@@ -179,7 +179,8 @@ export const startServer = async ({
       },
       close: () => ws.close(),
     };
-    const err = (reason: string) => conn.send({ type: 'error', reason });
+    /** Straight to the socket, not `conn.send`: these aren't the room's answer to a join it may still be working on. */
+    const err = (reason: string) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'error', reason } satisfies ServerMsg)); };
 
     let tokens = RATE_BURST;
     let last = now();
