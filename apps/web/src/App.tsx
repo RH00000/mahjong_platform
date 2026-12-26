@@ -1,6 +1,6 @@
 import { lazy, Suspense } from 'react';
 import { useGame } from './game/useGame';
-import { screenOf } from './game/state';
+import { errorText, screenOf } from './game/state';
 import { Home } from './screens/Home';
 import { Lobby } from './screens/Lobby';
 import { Replaced } from './screens/Replaced';
@@ -13,15 +13,16 @@ const Fixture = lazy(() => import('./Fixture').then((m) => ({ default: m.Fixture
 const Game = () => {
   const g = useGame();
   const st = g.state;
+  const error = errorText(st.error);
   switch (screenOf(st)) {
     case 'home':
-      return <Home ready={st.conn === 'open'} busy={st.pending !== null} error={st.error} create={g.create} join={g.join} />;
+      return <Home ready={st.conn === 'open'} busy={st.pending !== null} error={error} create={g.create} join={g.join} />;
     case 'lobby':
-      return <Lobby code={st.code!} seats={st.seats} you={st.you} error={st.error} fillBots={g.fillBots} />;
+      return <Lobby code={st.code!} seats={st.seats} you={st.you} error={error} fillBots={g.fillBots} />;
     case 'replaced':
       return <Replaced playHere={g.playHere} />;
     case 'table':
-      return <Table view={st.view!} seq={st.seq!} joins={st.joins} seats={st.seats} timeLeftMs={st.timeLeftMs} error={st.error} act={g.act}
+      return <Table view={st.view!} seq={st.seq!} joins={st.joins} seats={st.seats} timeLeftMs={st.timeLeftMs} error={error} act={g.act}
         match={st.match} onReady={g.ready} onLeave={g.leave} />;
   }
 };

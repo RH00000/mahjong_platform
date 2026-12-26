@@ -201,6 +201,33 @@ test('holding Enter on Next hand deals the hand, it does not throw a tile from i
   expect(acts(f)).toEqual([]);
 });
 
+// ---- Connection -------------------------------------------------------------------------
+
+test('a resume refused for now ("too many connections") does not throw my seat away', async ({ page }) => {
+  const f = await sit(page, stateMsg(find(myTurn), 7));
+  await expect(page.getByLabel('Your hand')).toBeVisible();
+  const ok = f.on;
+  // What server.ts does over the per-IP limit: accept, say why, close with 1008.
+  f.on = (m, reply, ws) => {
+    reply({ type: 'error', reason: 'too many connections from your network' });
+    f.on = ok; // a moment later there's room again
+    void ws.close({ code: 1008, reason: 'too many connections' });
+  };
+  await f.drop();
+  await expect.poll(() => f.opened).toBeGreaterThanOrEqual(3);
+  await settle(page);
+  expect(await page.evaluate(() => sessionStorage.getItem('mahjong.token')), 'the token is kept').toBe('t');
+  await expect(page.getByLabel('Your hand')).toBeVisible();
+});
+
+test('coming back to a room that is gone is said in plain words', async ({ page }) => {
+  await page.addInitScript(() => sessionStorage.setItem('mahjong.token', 'gone')); // the real server doesn't know it
+  await page.goto('/');
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('mahjong.token'))).toBeNull();
+  await expect(page.getByRole('button', { name: 'Create room' })).toBeEnabled();
+  await expect(page.locator('#form-status')).not.toHaveText(/token/);
+});
+
 // ---- Works today ----------------------------------------------------------------------------
 
 test('a reconnect keeps the screen: lobby, standings, and the Rules left open on the table', async ({ page }) => {

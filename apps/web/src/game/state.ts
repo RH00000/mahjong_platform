@@ -10,7 +10,7 @@ export type Pending = 'create' | 'join' | 'resume' | null;
 
 export interface ClientState {
   conn: 'connecting' | 'open' | 'closed';
-  /** What we asked for and haven't heard back on. A failed `resume` means the token is dead. */
+  /** What we asked for and haven't heard back on. */
   pending: Pending;
   code: string | null;
   token: string | null;
@@ -72,12 +72,15 @@ export const reduce = (s: ClientState, m: ServerMsg | LocalMsg): ClientState => 
     case 'state':
       return { ...s, seq: m.seq, view: m.view, event: m.event, match: m.match, seats: m.seats, timeLeftMs: m.timeLeftMs, error: null };
     case 'error':
-      // A failed resume: the seat is gone, so forget it and go back to the home screen.
-      if (s.pending === 'resume') return { ...initialState(null), conn: s.conn, error: m.reason };
+      // The seat is gone: forget it and go back to the home screen. Refused for another reason (too many connections): the next reconnect may get it back.
+      if (s.pending === 'resume' && m.reason === 'unknown token') return { ...initialState(null), conn: s.conn, error: m.reason };
       // Anything else (a stale act, a full room) keeps what's on screen.
       return { ...s, pending: null, error: m.reason };
   }
 };
+
+/** The server's reasons in the player's words. */
+export const errorText = (reason: string | null): string | null => (reason === 'unknown token' ? 'That room has closed' : reason);
 
 export type Screen = 'home' | 'lobby' | 'table' | 'replaced';
 export const screenOf = (s: ClientState): Screen => (s.replaced ? 'replaced' : s.view ? 'table' : s.code ? 'lobby' : 'home');
