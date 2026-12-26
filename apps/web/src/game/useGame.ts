@@ -9,6 +9,8 @@ const TOKEN_KEY = 'mahjong.token'; // sessionStorage: per tab, so two tabs are t
 
 const RETRY_BASE_MS = 500;
 const RETRY_CAP_MS = 10_000;
+/** A connection that lasted this long was a real one: the next drop starts from the short waits again. */
+const STABLE_MS = 5000;
 /**
  * Phase 7: wait before reconnect attempt `attempt` (0 = the first retry). "Full jitter": anywhere from 0 to a
  * ceiling that doubles each failure, up to 10 s. After a server restart every client drops at once; the random
@@ -41,13 +43,14 @@ export const useGame = (url: string = SERVER_URL) => {
     let stopped = false;
     let replaced = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
-    let attempt = 0; // failed tries since the last open
+    let attempt = 0; // failed tries since the last connection that lasted
     const connect = () => {
       dispatch({ type: 'connecting' });
       const sock = new WebSocket(url);
       ws.current = sock;
+      let openedAt = Infinity;
       sock.onopen = () => {
-        attempt = 0;
+        openedAt = performance.now();
         dispatch({ type: 'open' });
         if (token.current) {
           sock.send(JSON.stringify({ type: 'resume', token: token.current } satisfies ClientMsg));
@@ -61,6 +64,7 @@ export const useGame = (url: string = SERVER_URL) => {
       };
       sock.onclose = () => {
         dispatch({ type: 'closed' });
+        if (performance.now() - openedAt > STABLE_MS) attempt = 0;
         if (stopped || replaced) return; // replaced: reconnecting would take the seat back from the other tab
         retry = setTimeout(connect, leaving.current ? 0 : retryDelay(attempt++));
         leaving.current = false;

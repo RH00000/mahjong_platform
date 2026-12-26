@@ -281,6 +281,21 @@ test('a resume refused for now ("too many connections") does not throw my seat a
   await expect(page.getByLabel('Your hand')).toBeVisible();
 });
 
+test('a server that accepts and closes at once is retried with a growing wait', async ({ page }) => {
+  await page.addInitScript(() => { Math.random = () => 0.5; }); // waits of 250, 500, 1000, 2000 ms...
+  let opened = 0;
+  await page.routeWebSocket(GAME_WS, (ws) => {
+    opened++;
+    // What server.ts does over the per-IP limit.
+    setTimeout(() => { ws.send(JSON.stringify({ type: 'error', reason: 'too many connections from your network' })); void ws.close({ code: 1008, reason: 'too many connections' }); }, 20);
+  });
+  await page.goto('/');
+  await expect.poll(() => opened).toBeGreaterThan(0);
+  const before = opened;
+  await page.waitForTimeout(5000);
+  expect(opened - before, 'new sockets in 5 s: 4 or 5 with the doubling wait').toBeLessThanOrEqual(8);
+});
+
 test('a late answer refused as stale does not cover the next decision', async ({ page }) => {
   const f = await sit(page, stateMsg(find(myCall), 7));
   // The server's order when the window closes just before my answer arrives: the new state, then the refusal.
