@@ -2,6 +2,7 @@ import { useCallback, useEffect, useReducer, useRef } from 'react';
 import type { ClientAction, ClientMsg, ServerMsg } from '@mahjong/server/src/protocol';
 import { SERVER_URL } from '../config';
 import { rememberGame } from '../recent';
+import { session } from '../storage';
 import { initialState, reduce } from './state';
 
 const TOKEN_KEY = 'mahjong.token'; // sessionStorage: per tab, so two tabs are two players
@@ -18,7 +19,7 @@ export const retryDelay = (attempt: number, random: () => number = Math.random):
 
 /** Owns the one WebSocket. Reconnects and resumes the seat if it drops. */
 export const useGame = (url: string = SERVER_URL) => {
-  const [state, dispatch] = useReducer(reduce, sessionStorage.getItem(TOKEN_KEY), initialState);
+  const [state, dispatch] = useReducer(reduce, session.get(TOKEN_KEY), initialState);
   const ws = useRef<WebSocket | null>(null);
   const token = useRef(state.token);
   token.current = state.token;
@@ -26,8 +27,8 @@ export const useGame = (url: string = SERVER_URL) => {
   const leaving = useRef(false);
 
   useEffect(() => {
-    if (state.token) sessionStorage.setItem(TOKEN_KEY, state.token);
-    else sessionStorage.removeItem(TOKEN_KEY);
+    if (state.token) session.set(TOKEN_KEY, state.token);
+    else session.remove(TOKEN_KEY);
   }, [state.token]);
 
   const { match, seats } = state;

@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import guide from '../../../../docs/how-to-play.md?raw';
+import { local } from '../storage';
 import { render } from './markdown';
 import s from './RulesDrawer.module.css';
 
@@ -26,11 +27,11 @@ export const RulesDrawer = ({ before }: { before?: ReactNode }) => {
   const [open, setOpen] = useState(false);
   const { body, sections } = useMemo(() => render(guide), []);
   const scroller = useRef<HTMLDivElement>(null);
-  const [width, setWidthState] = useState(() => clampWidth(Number(localStorage.getItem(WIDTH_KEY)) || DEFAULT_W));
+  const [width, setWidthState] = useState(() => clampWidth(Number(local.get(WIDTH_KEY)) || DEFAULT_W));
   const setWidth = (w: number) => {
     const c = clampWidth(w);
     setWidthState(c);
-    localStorage.setItem(WIDTH_KEY, String(c));
+    local.set(WIDTH_KEY, String(c));
   };
   // Dragging: the drawer's left edge follows the pointer. Pointer capture keeps the drag going if the pointer leaves the thin handle.
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {

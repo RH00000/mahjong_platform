@@ -228,6 +228,38 @@ test('coming back to a room that is gone is said in plain words', async ({ page 
   await expect(page.locator('#form-status')).not.toHaveText(/token/);
 });
 
+// ---- Storage ----------------------------------------------------------------------------
+
+/** Chrome with "block all cookies": touching the storage throws. */
+const block = (which: ('localStorage' | 'sessionStorage')[]) => {
+  for (const w of which) Object.defineProperty(window, w, { get() { throw new DOMException('Access is denied for this document.', 'SecurityError'); } });
+};
+for (const [what, setup] of [
+  ['all browser storage is blocked', (p: Page) => p.addInitScript(block, ['localStorage', 'sessionStorage'] as ('localStorage' | 'sessionStorage')[])],
+  ['the recent games are not JSON', (p: Page) => p.addInitScript(() => localStorage.setItem('mahjong.recent', '[{"id":'))],
+  ['the recent games are JSON but not a list', (p: Page) => p.addInitScript(() => localStorage.setItem('mahjong.recent', 'null'))],
+] as const)
+  test(`Home still shows when ${what}`, async ({ page }) => {
+    await setup(page);
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'Xiamen Mahjong' })).toBeVisible({ timeout: 5000 });
+  });
+
+test('Create room works when the browser refuses to save (storage full)', async ({ page }) => {
+  await page.addInitScript(() => { Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); }; });
+  await page.goto('/');
+  await page.getByLabel('Your name').fill('Full');
+  await page.getByRole('button', { name: 'Create room' }).click();
+  await expect(page.getByLabel(/^Room code [A-Z0-9]{5}$/)).toBeVisible({ timeout: 5000 });
+});
+
+test('the end of a match shows when the recent games are not JSON', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('mahjong.recent', 'oops'));
+  const over = stateMsg(find(matchOver), 50);
+  await sit(page, over.type === 'state' ? { ...over, match: { ...over.match, id: '00000000-0000-4000-8000-000000000000' } } : over);
+  await expect(end(page)).toBeVisible({ timeout: 5000 });
+});
+
 // ---- Works today ----------------------------------------------------------------------------
 
 test('a reconnect keeps the screen: lobby, standings, and the Rules left open on the table', async ({ page }) => {
