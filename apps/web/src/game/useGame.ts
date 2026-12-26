@@ -63,6 +63,7 @@ export const useGame = (url: string = SERVER_URL) => {
         dispatch(m);
       };
       sock.onclose = () => {
+        if (ws.current !== sock) return; // an old socket, done closing only after its replacement opened
         dispatch({ type: 'closed' });
         if (performance.now() - openedAt > STABLE_MS) attempt = 0;
         if (stopped || replaced) return; // replaced: reconnecting would take the seat back from the other tab

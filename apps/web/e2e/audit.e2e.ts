@@ -67,6 +67,8 @@ interface Fake {
   opened: number;
   push: (m: ServerMsg) => void;
   drop: () => Promise<void>;
+  /** The page's newest socket. */
+  ws: () => WebSocketRoute;
   /** Answers one message of the page. Tests swap it at will. */
   on: (m: ClientMsg, reply: (m: ServerMsg) => void, ws: WebSocketRoute) => void;
   /** Off: a new socket is closed at once, like a server that's down. */
@@ -74,7 +76,7 @@ interface Fake {
 }
 const fake = async (page: Page, on: Fake['on']): Promise<Fake> => {
   let cur: WebSocketRoute;
-  const f: Fake = { sent: [], opened: 0, up: true, on, push: (m) => cur.send(JSON.stringify(m)), drop: () => cur.close() };
+  const f: Fake = { sent: [], opened: 0, up: true, on, push: (m) => cur.send(JSON.stringify(m)), drop: () => cur.close(), ws: () => cur };
   await page.routeWebSocket(GAME_WS, (ws) => {
     f.opened++;
     if (!f.up) return void ws.close();
@@ -279,6 +281,21 @@ test('a resume refused for now ("too many connections") does not throw my seat a
   await settle(page);
   expect(await page.evaluate(() => sessionStorage.getItem('mahjong.token')), 'the token is kept').toBe('t');
   await expect(page.getByLabel('Your hand')).toBeVisible();
+});
+
+test('Play here pressed while the old socket is still closing: one new connection, and it counts as connected', async ({ page }) => {
+  const f = await sit(page, stateMsg(find(myTurn), 7));
+  await expect(page.getByLabel('Your hand')).toBeVisible();
+  const old = f.ws();
+  f.push({ type: 'replaced' });
+  const { opened } = f;
+  await page.getByRole('button', { name: 'Play here' }).click();
+  await expect(page.getByLabel('Your hand')).toBeVisible();
+  await expect.poll(() => f.opened).toBe(opened + 1);
+  await old.close(); // its close arrives last
+  await page.waitForTimeout(1500); // the notice waits 1 s, the first retry up to 0.5 s
+  await expect(page.getByText(/Connection lost/)).toHaveCount(0);
+  expect(f.opened, 'no second connection').toBe(opened + 1);
 });
 
 test('a server that accepts and closes at once is retried with a growing wait', async ({ page }) => {
