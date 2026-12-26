@@ -91,6 +91,36 @@ describe('one rejected Redis write', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
+  it.each([['watches', false], ['answers every decision at once', true]])('on a move: the match goes on once Redis is back (the player %s)', async (_, plays) => {
+    const frozen: number[] = [];
+    for (let k = 1; k <= 20; k++) {
+      const { store, n } = flakyStore({ append: k });
+      const { room, c } = await soloRoom(new RoomManager(T, () => 'freeze-1', store));
+      // 10 minutes: every clock that exists runs out many times over.
+      for (let t = 0; t < 10 * 60_000 && n.append <= k; t += 1000) {
+        const s = c.last()!;
+        if (plays && s.view.legal.length) {
+          const { seat: _s, ...a } = chooseAction(s.view);
+          room.act(c, s.seq, a as ClientAction);
+        }
+        await settle(room, 1000);
+      }
+      expect(n.append, 'the chosen write was reached').toBeGreaterThanOrEqual(k);
+      if (n.append === k) frozen.push(k);
+      await room.stop();
+    }
+    expect(frozen, 'seed freeze-1: rejected write number after which no move was ever tried again').toEqual([]);
+  });
+
+  it('while the bots finish a match everyone left: the room still closes', async () => {
+    const { store } = flakyStore({ append: 5 });
+    const rooms = new RoomManager(T, () => 'left-1', store);
+    const { room, c } = await soloRoom(rooms);
+    room.disconnect(c);
+    await settle(room, 60 * 60_000);
+    expect({ rooms: rooms.size, heldByThatIp: rooms.openBy('1.2.3.4') }).toEqual({ rooms: 0, heldByThatIp: 0 });
+  });
+
   it('nothing is left behind by 20 finished matches and 200 abandoned lobbies', async () => {
     const { store, saved } = flakyStore({});
     let i = 0;

@@ -61,6 +61,8 @@ export interface RoomHooks {
 type Timer = ReturnType<typeof setTimeout>;
 
 const SEATS: Seat[] = [0, 1, 2, 3];
+/** How long after a failed save it's tried again. */
+const SAVE_RETRY_MS = 3000;
 const newSeed = (): string => randomBytes(16).toString('hex');
 
 /** Another seat's 暗杠 hides its tile. Everything else in an event is public. */
@@ -359,7 +361,14 @@ export class Room {
     const v = viewFor(this.state, s);
     if (v.legal.length === 0) return;
     this.awaited.delete(s); // their clock ran out: from now on an ordinary dropped seat
-    const reason = await this.commit(chooseAction(v));
+    let reason: string | null;
+    try {
+      reason = await this.commit(chooseAction(v));
+    } catch (err) {
+      // Not saved, so not played, and this seat's timer is spent: without a new one the table would stand still for good.
+      if (seq === this.seq && !this.closed) this.decisionTimers.set(s, setTimeout(() => this.enqueue(() => this.botMove(s, seq)), SAVE_RETRY_MS));
+      throw err;
+    }
     if (reason) throw new Error(`bot made an illegal move: ${reason}`); // can't happen: it picks from v.legal
   }
 
