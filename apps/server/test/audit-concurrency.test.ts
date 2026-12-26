@@ -104,6 +104,23 @@ const fake = () => {
 describe('the 60 s close', () => {
   fake();
 
+  it('a rematch everyone voted for at once survives a save of the finished match that took over 60 s', async () => {
+    const g = gated();
+    const { room, conns } = await fullRoom('m1', g.store);
+    g.hold = (op) => op === 'finish';
+    await playMatch(room, conns);
+    expect(g.waiting.length).toBe(1);
+    for (const c of conns) room.readyUp(c);
+    await vi.advanceTimersByTimeAsync(T.overGraceMs);
+    g.release();
+    await settle(room);
+    expect(conns[0]!.last()!.match, 'the rematch was dealt').toMatchObject({ over: false, hand: 0 });
+    expect(closed.length, 'rooms closed under the new match').toBe(0);
+    const seq = conns[0]!.last()!.seq;
+    await settle(room, T.turnMs);
+    expect(conns[0]!.last()!.seq).toBeGreaterThan(seq);
+  });
+
   it('players still on the standings are told something when they click Rematch after the room closed', async () => {
     const { room, conns } = await fullRoom('m1');
     await playMatch(room, conns);

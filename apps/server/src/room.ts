@@ -406,7 +406,9 @@ export class Room {
     this.ready = new Set();
     if (this.match!.over) {
       this.unsaved = this.log !== null;
-      this.overTimer = setTimeout(() => this.enqueue(() => this.close()), this.timings.overGraceMs);
+      this.overTimer = setTimeout(() => this.enqueue(() => {
+        if (this.overTimer) this.close(); // null: a rematch started while this was waiting in the queue
+      }), this.timings.overGraceMs);
       return;
     }
     this.readyAt = Date.now() + this.timings.nextHandMs;
