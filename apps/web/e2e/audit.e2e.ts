@@ -213,6 +213,30 @@ test('holding Enter on Next hand deals the hand, it does not throw a tile from i
   expect(acts(f)).toEqual([]);
 });
 
+for (const [where, use] of [['desktop', {}], ['landscape phone', phone(750, 340)]] as const) test.describe(where, () => {
+  test.use(use);
+  const twice = async (page: Page, name: string) => {
+    const b = (await end(page).getByRole('button', { name }).boundingBox())!;
+    for (let i = 0; i < 2; i++) { await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2); await page.waitForTimeout(150); }
+    await settle(page);
+  };
+  test('a double click on "See standings" opens them, and does not vote for a rematch', async ({ page }) => {
+    const f = await sit(page, stateMsg(find(matchOver), 50));
+    await page.waitForTimeout(400); // the panel has settled
+    await twice(page, 'See standings');
+    await expect(standings(page)).toBeVisible();
+    expect(types(f)).toEqual([]);
+  });
+  test('a double click on Next hand does not throw a tile from the new hand', async ({ page }) => {
+    const f = await sit(page, stateMsg(find(handOver), 40));
+    f.on = (m, reply) => { if (m.type === 'ready') reply(stateMsg(find(myDeal), 41)); };
+    await page.waitForTimeout(400); // the panel has settled
+    await twice(page, 'Next hand');
+    await expect(end(page)).toBeHidden();
+    expect(acts(f)).toEqual([]);
+  });
+});
+
 // ---- Connection -------------------------------------------------------------------------
 
 for (const [where, first] of [['on my turn', () => stateMsg(find(myTurn), 7)], ['between hands', () => stateMsg(find(handOver), 40)], ['in the lobby', () => lobby]] as const)

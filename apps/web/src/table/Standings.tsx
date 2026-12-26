@@ -1,6 +1,7 @@
 import type { Seat } from '@mahjong/engine';
 import type { LobbySeat, MatchView } from '@mahjong/server/src/protocol';
 import { motion } from 'motion/react';
+import { useEffect, useState } from 'react';
 import { PANEL, ROW_STAGGER } from './motion';
 import { nameOf } from './parts';
 import s from './Standings.module.css';
@@ -30,6 +31,12 @@ export const ranks = (stacks: number[]): string[] =>
 
 /** Phase 10: after the last hand. Ranking with stack bars, then hand by hand (each column opens that hand's replay). */
 export const Standings = ({ you, seats, match, error, onRematch, onLeave, phone = false }: Props) => {
+  // Rematch lands where "See standings" was: for half a second, the second half of a double click (or an Enter still held) isn't a vote.
+  const [fresh, setFresh] = useState(true);
+  useEffect(() => {
+    const t = setTimeout(() => setFresh(false), 500);
+    return () => clearTimeout(t);
+  }, []);
   const r = ranks(match.stacks);
   const order = ([0, 1, 2, 3] as Seat[]).sort((a, b) => match.stacks[b]! - match.stacks[a]! || a - b);
   const top = Math.max(...match.stacks, 1);
@@ -89,7 +96,7 @@ export const Standings = ({ you, seats, match, error, onRematch, onLeave, phone 
           {/* On a phone the corner's Leave is right there. */}
           {!phone && <button className={s.ghost} onClick={onLeave}>Leave</button>}
           {/* autoFocus: Enter is rematch */}
-          {ready && <button className={s.cta} autoFocus disabled={imIn} onClick={onRematch}>{imIn ? 'Waiting for others…' : 'Rematch'}</button>}
+          {ready && <button className={s.cta} autoFocus disabled={imIn} aria-disabled={fresh || undefined} onClick={() => fresh || onRematch()} onKeyDown={(e) => { if (e.repeat) e.preventDefault(); }}>{imIn ? 'Waiting for others…' : 'Rematch'}</button>}
         </footer>
       </motion.section>
     </motion.div>
