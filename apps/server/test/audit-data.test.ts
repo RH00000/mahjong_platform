@@ -245,6 +245,31 @@ describe('real databases, link cut', () => {
     c.waitFor((m) => m.type === 'state' && m.view.legal.length > 0 && c.msgs.indexOf(m) > after) as Promise<StateMsg>;
   const actionsOf = async (code: string): Promise<Action[]> => (await direct.live()).find((g) => g.code === code)!.actions;
 
+  it('Redis takes a move but its reply is lost: the move is logged once, and the next server starts with every match', async () => {
+    let n = 0;
+    const s1 = await boot(store, () => `lost-reply-${n++}`);
+    const hit = await solo(s1.port);
+    const other = await solo(s1.port); // someone else's match, nothing wrong with it
+    const d = await decision(hit.c);
+    await s1.rooms.get(hit.code)!.idle();
+    const before = (await actionsOf(hit.code)).length;
+    redisLink.loseNextReply = true;
+    hit.c.act(d);
+    await hit.c.waitFor((m) => m.type === 'state' && m.seq > d.seq); // the player sees nothing wrong
+    await s1.rooms.get(hit.code)!.idle();
+    expect(redisLink.cuts).toBe(1);
+    const log = await actionsOf(hit.code);
+    expect(log.length).toBeGreaterThan(before);
+    await s1.close();
+    servers = [];
+
+    const s2 = await boot(direct, () => 'unused');
+    const back = await connect(s2.port);
+    back.send({ type: 'resume', token: other.token });
+    expect((await back.waitFor((m) => m.type === 'state' || m.type === 'error')).type).toBe('state');
+    expect(() => replayMatch('lost-reply-0', log)).not.toThrow();
+  });
+
   it('Redis restarts between two moves: the match goes on, with every move logged once', async () => {
     const s = await boot(store, () => 'blip-1');
     const { c, code } = await solo(s.port);

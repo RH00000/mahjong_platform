@@ -306,7 +306,7 @@ export class Room {
     const s = step(this.state!, action);
     if (!s.ok) return s.reason;
     if (this.log) {
-      await this.store!.append(this.code, action); // saved before anyone sees it: a restart never forgets a move a player saw
+      await this.store!.append(this.code, action, this.log.actions.length); // saved before anyone sees it: a restart never forgets a move a player saw
       this.log.actions.push(action);
     }
     this.hands.at(-1)!.push(action);

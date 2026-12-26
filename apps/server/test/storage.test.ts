@@ -188,7 +188,7 @@ describe('finished games', () => {
     const actions = hands.flat();
     const id = randomUUID();
     await store.start({ code: 'CRASH', id, seed, seats: [{ name: 'a', token: 'tok' }, ...Array(3).fill({ name: 'bot', token: null })] });
-    for (const a of actions) await store.append('CRASH', a);
+    for (const [n, a] of actions.entries()) await store.append('CRASH', a, n);
 
     const s = await boot(() => 'unused');
     for (let i = 0; i < 50 && (await store.live()).length > 0; i++) await spin();
@@ -221,7 +221,7 @@ describe('finished games', () => {
     // The real store, but each append waits until the test opens the gate.
     let open!: () => void;
     const gate = new Promise<void>((r) => (open = r));
-    const held: Store = { ...store, append: async (code, a) => (await gate, store.append(code, a)) };
+    const held: Store = { ...store, append: async (code, a, n) => (await gate, store.append(code, a, n)) };
     const s = await boot(() => 'gate-1', {}, held);
     const { cs, code } = await humans(s.port, ['Ann']);
     const c = cs[0]!;

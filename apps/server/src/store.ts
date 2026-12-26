@@ -51,7 +51,8 @@ export interface FinishedMatch extends GameSummary {
 export interface Store {
   /** The hand started. */
   start(game: Omit<LiveGame, 'actions'>): Promise<void>;
-  append(code: string, action: Action): Promise<void>;
+  /** `n`: how many actions come before this one. Safe to repeat: whatever is at `n` or after it is replaced. */
+  append(code: string, action: Action, n: number): Promise<void>;
   /** Saves the finished match for good, then forgets the live copy. Safe to repeat. */
   finish(match: Omit<FinishedMatch, 'finishedAt' | 'rulesVersion'>): Promise<void>;
   live(): Promise<LiveGame[]>;
@@ -89,6 +90,13 @@ CREATE TABLE IF NOT EXISTS visits (id int PRIMARY KEY CHECK (id = 1), total bigi
 const key = (code: string) => `room:${code}`;
 const actionsKey = (code: string) => `room:${code}:actions`;
 
+/**
+ * Not a plain RPUSH: if the reply is lost, ioredis sends the command again, and a move logged twice can't be replayed.
+ * (LTRIM can't empty a list from the left end, hence the DEL.)
+ */
+const APPEND = `if ARGV[1] == '0' then redis.call('DEL', KEYS[1]) else redis.call('LTRIM', KEYS[1], 0, ARGV[1] - 1) end
+redis.call('RPUSH', KEYS[1], ARGV[2])`;
+
 interface Row {
   id: string;
   code: string;
@@ -118,8 +126,8 @@ export const openStore = async (urls: { databaseUrl: string; redisUrl: string },
     async start({ code, id, seed, seats }) {
       await redis.multi().del(actionsKey(code)).hset(key(code), { id, seed, seats: JSON.stringify(seats) }).exec();
     },
-    async append(code, action) {
-      await redis.rpush(actionsKey(code), JSON.stringify(action));
+    async append(code, action, n) {
+      await redis.eval(APPEND, 1, actionsKey(code), n, JSON.stringify(action));
     },
     async finish(g) {
       // Postgres first: if the server dies in between, recovery finds the match in Redis and finishes it again.
