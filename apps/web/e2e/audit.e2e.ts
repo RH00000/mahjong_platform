@@ -430,6 +430,29 @@ for (const hand of ['abc', '1.5'])
     await expect(page.getByText(/^Move \d+ \/ \d+$/)).toBeVisible({ timeout: 5000 });
   });
 
+// ---- Motion -------------------------------------------------------------------------------
+
+test('the gold flips at the start of every hand, not only the first', async ({ page }) => {
+  const deal = stateMsg(find(myDeal), 1);
+  const f = await sit(page, stateMsg(find(handOver), 40));
+  await expect(end(page)).toBeVisible();
+  /** Is the indicator turned at any time in the next 600 ms? */
+  const flips = () => page.evaluate(async () => {
+    for (const t0 = performance.now(); performance.now() - t0 < 600; await new Promise(requestAnimationFrame))
+      if (/rotateY\((?!0)/.test((document.querySelector('[class*="_indicator_"] > span') as HTMLElement | null)?.style.transform ?? '')) return true;
+    return false;
+  });
+  const second = flips();
+  f.push(deal);
+  await expect(end(page)).toBeHidden();
+  const got = await second;
+  // The same deal on a fresh page: the check does see a flip when there is one.
+  f.on = (m, reply) => { if (m.type === 'resume') { reply(joined); setTimeout(() => reply(deal), 300); } };
+  await page.reload();
+  expect(await flips(), 'the first hand flips').toBe(true);
+  expect(got, 'the next hand flips too').toBe(true);
+});
+
 // ---- Works today ----------------------------------------------------------------------------
 
 test('a reconnect keeps the screen: lobby, standings, and the Rules left open on the table', async ({ page }) => {

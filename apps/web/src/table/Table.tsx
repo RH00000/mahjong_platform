@@ -68,11 +68,11 @@ export const Table = ({ view: v, seq, joins = 0, seats, timeLeftMs, error, act, 
   };
   const others = ([1, 2, 3] as const).map((d) => ((v.seat + d) % 4) as Seat);
 
-  // Nothing enters on the first render (a resume shows the table as it is). The gold flips only if the hand just started.
+  // Nothing enters on the first render (a resume shows the table as it is). The gold flips only if the hand just started, once per hand (its key).
   const first = useRef(true);
   useEffect(() => void (first.current = false), []);
   const enterFrom = (seat: Seat) => (first.current ? false : ENTER[spotOf(seat, v.seat)]);
-  const [flipGold] = useState(() => v.players.every((p) => p.discards.length === 0));
+  const flipGold = v.players.every((p) => p.discards.length === 0);
   // My draw slides in once: not again when the hand remounts for a later state of the same turn.
   const drawn = handLayout(v).drawn;
   const lastDrawn = useRef(drawn);
@@ -116,7 +116,7 @@ export const Table = ({ view: v, seq, joins = 0, seats, timeLeftMs, error, act, 
         })}
 
         <div className={s.center}>
-          <span className={s.indicator}><GoldFlip id={v.goldIndicator} flip={flipGold} /></span>
+          <span className={s.indicator}><GoldFlip key={`${match?.id}-${match?.hand}`} id={v.goldIndicator} flip={flipGold} /></span>
           <span>Gold <span className={s.hz}>金</span><span className={s.goldName}>: {tileName(v.goldIndicator)}</span></span>
           <span className={s.wall} aria-hidden>
             {wallBacks(v.wallCount).map((b, i) => <i key={i} className={b.left ? '' : s.gone} />)}
