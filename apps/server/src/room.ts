@@ -64,6 +64,7 @@ const SEATS: Seat[] = [0, 1, 2, 3];
 /** How long after a failed save it's tried again. */
 const SAVE_RETRY_MS = 3000;
 const CLOSED: ServerMsg = { type: 'error', reason: 'this room has closed' };
+const NOT_STARTED = "couldn't start the match, try again";
 const newSeed = (): string => randomBytes(16).toString('hex');
 
 /** Another seat's 暗杠 hides its tile. Everything else in an event is public. */
@@ -282,11 +283,11 @@ export class Room {
     }
     this.seats = this.seats.filter((s) => s.token); // the bots `fillBots` just added: still a lobby
     this.sendLobby();
-    this.tellNotStarted();
+    this.tellAll(NOT_STARTED);
   }
 
-  private tellNotStarted(): void {
-    for (const s of this.seats) s.conn?.send({ type: 'error', reason: "couldn't start the match, try again" });
+  private tellAll(reason: string): void {
+    for (const s of this.seats) s.conn?.send({ type: 'error', reason });
   }
 
   /** A new match: the room's seed for the first, a fresh random one for a rematch. The first is public once it's over (GET /games/:id), so nothing may follow from it. False (and nothing changed) if it couldn't be saved. */
@@ -456,13 +457,17 @@ export class Room {
     if (!this.ready || this.paused) return false;
     const humans = this.humans();
     if (this.match!.over) {
-      if (this.unsaved) return false; // `afterHand` comes back here once it's saved
-      if (!humans.length) return this.close(), true;
+      if (!humans.length && !this.unsaved) return this.close(), true;
       if (!humans.every((s) => this.ready!.has(s))) return false;
+      if (this.unsaved) { // `afterHand` comes back here once it's saved
+        this.broadcast(null);
+        this.tellAll('saving the last match, the rematch starts when it is done');
+        return true;
+      }
       if (await this.startMatch()) return true;
       this.ready.clear(); // press Rematch again
       this.broadcast(null);
-      this.tellNotStarted();
+      this.tellAll(NOT_STARTED);
       return true;
     }
     if (!humans.every((s) => this.ready!.has(s))) return false;

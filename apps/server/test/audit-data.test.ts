@@ -161,6 +161,19 @@ describe('one rejected Redis write', () => {
     expect({ savedReplay: saved.includes(back.last()!.match.id!), rooms: rooms.size }).toEqual({ savedReplay: true, rooms: 0 });
   });
 
+  it('at the end of the match, for a minute: everyone who votes for a rematch is told why it waits', async () => {
+    const { store } = flakyStore({});
+    store.finish = async () => { throw new Error('Postgres is down'); };
+    const rooms = new RoomManager(T, () => 'outage-1', store);
+    const { room, c } = await soloRoom(rooms);
+    await playOut(room, c);
+    room.readyUp(c);
+    await settle(room);
+    expect(c.msgs.at(-1), 'last, so no state wipes it off the page').toMatchObject({ type: 'error', reason: expect.stringContaining('saving') });
+    await settle(room, T.overGraceMs);
+    expect(rooms.size).toBe(0);
+  });
+
   it('nothing is left behind by 20 finished matches and 200 abandoned lobbies', async () => {
     const { store, saved } = flakyStore({});
     let i = 0;
