@@ -275,28 +275,44 @@ export class Room {
     this.sendLobby();
   }
 
-  private start(): Promise<void> {
-    for (const info of this.seats) this.clearLeave(info);
-    return this.startMatch();
+  private async start(): Promise<void> {
+    if (await this.startMatch()) {
+      for (const info of this.seats) this.clearLeave(info);
+      return;
+    }
+    this.seats = this.seats.filter((s) => s.token); // the bots `fillBots` just added: still a lobby
+    this.sendLobby();
+    this.tellNotStarted();
   }
 
-  /** A new match: the room's seed for the first, a fresh random one for a rematch. The first is public once it's over (GET /games/:id), so nothing may follow from it. */
-  private async startMatch(): Promise<void> {
+  private tellNotStarted(): void {
+    for (const s of this.seats) s.conn?.send({ type: 'error', reason: "couldn't start the match, try again" });
+  }
+
+  /** A new match: the room's seed for the first, a fresh random one for a rematch. The first is public once it's over (GET /games/:id), so nothing may follow from it. False (and nothing changed) if it couldn't be saved. */
+  private async startMatch(): Promise<boolean> {
     const g = this.game;
     const rigged = typeof g === 'string' || this.matchNo > 0 ? null : g;
     const seed = this.matchNo ? newSeed() : typeof g === 'string' ? g : 'rigged';
+    if (this.store && typeof g === 'string') {
+      const id = randomUUID();
+      try {
+        await this.store.start({ code: this.code, id, seed, seats: this.seats.map(({ name, token }) => ({ name, token })) });
+      } catch (err) {
+        this.hooks.log.error({ err, room: this.code }, 'room job failed');
+        return false;
+      }
+      this.log = { id, seed, actions: [] };
+    }
     this.matchNo++;
     if (this.overTimer) clearTimeout(this.overTimer);
     this.overTimer = null;
-    if (this.store && typeof g === 'string') {
-      this.log = { id: randomUUID(), seed, actions: [] };
-      await this.store.start({ code: this.code, id: this.log.id, seed, seats: this.seats.map(({ name, token }) => ({ name, token })) });
-    }
     this.match = rigged ? { ...startMatch(seed), banker: rigged.banker } : startMatch(seed);
     this.outcomes = [];
     this.hands = [];
     this.seq = 0;
     this.deal(rigged);
+    return true;
   }
 
   private deal(rigged: GameState | null = null): void {
@@ -435,7 +451,7 @@ export class Room {
     await this.checkReady();
   }
 
-  /** Deals (or starts the rematch) once every connected human is ready. Nobody connected: the bots go on, and an over match closes. True if it moved on. */
+  /** Deals (or starts the rematch) once every connected human is ready. Nobody connected: the bots go on, and an over match closes. True if everyone has been told what came of it. */
   private async checkReady(): Promise<boolean> {
     if (!this.ready || this.paused) return false;
     const humans = this.humans();
@@ -443,7 +459,10 @@ export class Room {
       if (this.unsaved) return false; // `afterHand` comes back here once it's saved
       if (!humans.length) return this.close(), true;
       if (!humans.every((s) => this.ready!.has(s))) return false;
-      await this.startMatch();
+      if (await this.startMatch()) return true;
+      this.ready.clear(); // press Rematch again
+      this.broadcast(null);
+      this.tellNotStarted();
       return true;
     }
     if (!humans.every((s) => this.ready!.has(s))) return false;

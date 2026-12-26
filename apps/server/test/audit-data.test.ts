@@ -121,6 +121,43 @@ describe('one rejected Redis write', () => {
     expect({ rooms: rooms.size, heldByThatIp: rooms.openBy('1.2.3.4') }).toEqual({ rooms: 0, heldByThatIp: 0 });
   });
 
+  it('at the start, then the player leaves: the room closes when the lobby hold runs out', async () => {
+    const { store } = flakyStore({ start: 1 });
+    const rooms = new RoomManager(T, () => 'start-1', store);
+    const { room, c } = await soloRoom(rooms);
+    expect(c.last(), 'the start failed').toBeUndefined();
+    room.disconnect(c);
+    await settle(room, 60 * 60_000);
+    expect({ rooms: rooms.size, heldByThatIp: rooms.openBy('1.2.3.4') }).toEqual({ rooms: 0, heldByThatIp: 0 });
+  });
+
+  it('at the start with 4 players: the 4th to join is told something', async () => {
+    const { store } = flakyStore({ start: 1 });
+    const room = new RoomManager(T, () => 'start-2', store).create();
+    const cs = [0, 1, 2, 3].map(() => new FakeConn());
+    cs.forEach((c, i) => room.join(`p${i}`, c));
+    await settle(room, 10 * 60_000);
+    // A retry (state), an error, or at least the lobby with all 4 seats.
+    expect(cs[3]!.msgs.map((m) => m.type).filter((t) => t !== 'joined')).not.toEqual([]);
+    await room.stop();
+  });
+
+  it('at a rematch: the finished match keeps its replay id, and the room still closes', async () => {
+    const { store, saved } = flakyStore({ start: 2 });
+    const rooms = new RoomManager(T, () => 'rematch-1', store);
+    const { room, c } = await soloRoom(rooms);
+    const end = await playOut(room, c);
+    expect(saved).toEqual([end.match.id]);
+    room.readyUp(c); // the rematch, whose start is rejected
+    await settle(room);
+    const back = new FakeConn();
+    room.resume(c.token(), back); // the player reloads the page
+    await settle(room);
+    expect(back.last()!.match.over).toBe(true);
+    await settle(room, 60 * 60_000);
+    expect({ savedReplay: saved.includes(back.last()!.match.id!), rooms: rooms.size }).toEqual({ savedReplay: true, rooms: 0 });
+  });
+
   it('nothing is left behind by 20 finished matches and 200 abandoned lobbies', async () => {
     const { store, saved } = flakyStore({});
     let i = 0;
