@@ -1,6 +1,6 @@
 /**
  * Audit: drops, resumes and restarts. Tests named "BUG" assert the correct behavior, so they fail until the bug is fixed.
- * The hard-kill test runs the real server as a child process on port 3220, with real Postgres + Redis.
+ * The hard-kill test runs the real server as a child process, with real Postgres + Redis.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { chooseAction, createRng, dealHand, finishHand, legalActions, startMatch, viewFor, type Action, type Match, type Seat } from '@mahjong/engine';
@@ -18,7 +18,6 @@ import { Client, isMatchOver, type StateMsg } from './net.js';
 
 const DB = process.env.TEST_DATABASE_URL ?? 'postgres://mahjong:mahjong@localhost:5432/mahjong_test';
 const REDIS = process.env.TEST_REDIS_URL ?? 'redis://localhost:6379/1';
-const PORT = 3220;
 
 class FakeConn implements Conn {
   msgs: ServerMsg[] = [];
@@ -196,6 +195,23 @@ describe('random drops, resumes, tab switches and moves', () => {
   }, 120_000);
 });
 
+describe('a room that has closed', () => {
+  it('a resume that arrives while a restarted server is still saving the finished match gets an answer', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const mem = memoryStore([saved('ENDED', playedMatch('crash-1'), 'crash-1')]);
+    const s = await boot({ store: { ...mem, finish: async (m) => (await gate, mem.finish(m)) } });
+    const c = await connect(s.port);
+    c.send({ type: 'resume', token: 'ENDED-0' });
+    await spin();
+    release();
+    await until(() => s.rooms.size === 0, 'the room closing');
+    c.send('junk');
+    const seen = await Promise.race([c.waitFor((m) => m.type === 'error' && m.reason === 'not JSON').then(() => 'open'), c.closed]);
+    expect(seen !== 'open' || c.msgs.length > 1, 'the page waits on its resume forever').toBe(true);
+  });
+});
+
 // ---- Restarts --------------------------------------------------------------------
 
 describe('restart', () => {
@@ -273,3 +289,91 @@ describe('half-open sockets', () => {
   });
 });
 
+describe('the real server process, killed hard', () => {
+  let child: ChildProcess | null = null;
+  let port = 0;
+  const start = async () => {
+    child = spawn(process.execPath, ['--import', 'tsx', 'src/main.ts'], {
+      env: { ...process.env, VITEST: '', NODE_ENV: 'production', SENTRY_DSN: '', PORT: '0', BOT_MS: '0', DATABASE_URL: DB, REDIS_URL: REDIS },
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    await new Promise<void>((ok, no) => {
+      let out = '';
+      child!.stdout!.on('data', (d: Buffer) => {
+        const m = /mahjong server on ws:\/\/localhost:(\d+)/.exec((out += d));
+        if (m) ok(void (port = Number(m[1])));
+      });
+      child!.once('exit', (code) => no(new Error(`the server exited at start: ${code}`)));
+    });
+  };
+  const kill = async () => {
+    const gone = new Promise((r) => child!.once('exit', r));
+    child!.kill('SIGKILL');
+    await gone;
+    child = null;
+  };
+  afterEach(async () => { if (child) await kill(); });
+
+  it('at 12 points of one table: no move anyone saw is ever lost or changed, and both players get their seats back', async () => {
+    const r = new Redis(REDIS);
+    await r.flushdb();
+    const store = await openStore({ databaseUrl: DB, redisUrl: REDIS }, silent);
+    const kinds: string[] = [];
+    let ended = false; // a short match can end before the 12th kill
+    try {
+      await start();
+      let cs = [await connect(port), await connect(port)];
+      cs[0]!.send({ type: 'create', name: 'Ann' });
+      const a = await cs[0]!.waitFor((m) => m.type === 'joined');
+      if (a.type !== 'joined') throw new Error('unreachable');
+      cs[1]!.send({ type: 'join', code: a.code, name: 'Ben' });
+      const b = await cs[1]!.waitFor((m) => m.type === 'joined');
+      const tokens = [a.token, b.type === 'joined' ? b.token : ''];
+      cs[0]!.send({ type: 'fillBots' });
+      await Promise.all(cs.map((c) => c.waitFor((m) => m.type === 'state')));
+      for (let round = 0; round < 12; round++) {
+        // A new socket has a fresh burst of 20 messages, so stop within it. Round n stops after a different number of states.
+        for (const c of cs) {
+          c.auto = true;
+          const s = c.states().at(-1)!;
+          if (s.view.legal.length) c.act(s);
+          else if (s.match.ready) c.send({ type: 'ready' });
+        }
+        const n = 3 + ((round * 7) % 17);
+        await cs[round % 2]!.waitFor((m) => cs[round % 2]!.states().length >= n || isMatchOver(m));
+        await kill();
+        await Promise.all(cs.map((c) => c.closed));
+        const live = (await store.live()).find((g) => g.code === a.code);
+        if (!live) { ended = true; break; }
+        const why = `round ${round}, seed ${live.seed}, ${live.actions.length} actions`;
+        const { hands, seq, match } = replayMatch(live.seed, live.actions);
+        const frames = new Map(hands.flatMap((h) => h.frames).map((f) => [f.seq, f.state]));
+        // The one thing not logged: a deal nobody has moved in yet. The next server deals the same tiles again.
+        if (hands.at(-1)!.outcome && !match.over) frames.set(seq + 1, dealHand(match));
+        for (const [k, c] of cs.entries()) for (const s of c.states()) {
+          expect(frames.has(s.seq), `${why}: Redis forgot seq ${s.seq}`).toBe(true);
+          const v = viewFor(frames.get(s.seq)!, k as Seat);
+          expect([s.view.hand, s.view.players], `${why}, seq ${s.seq}`).toEqual([v.hand, v.players]);
+        }
+        kinds.push(hands.at(-1)!.state.phase.kind);
+        await start();
+        cs = [await connect(port), await connect(port)];
+        const states = await Promise.all(cs.map((c, k) => {
+          c.send({ type: 'resume', token: tokens[k]! });
+          return c.waitFor((m) => m.type === 'state' || m.type === 'error');
+        }));
+        if (match.over) { // killed between the end and the save: the new server saves it, and with nobody there yet the room is done
+          states.forEach((m) => expect(m, why).toEqual(m.type === 'error' ? { type: 'error', reason: 'unknown token' } : m));
+          ended = true;
+          break;
+        }
+        states.forEach((m, k) => expect(m, why).toMatchObject({ type: 'state', view: { seat: k } }));
+        expect((states[0] as StateMsg).seq, why).toBeGreaterThanOrEqual(seq);
+      }
+      expect(ended || kinds.length === 12, 'all 12 kills, or a finished match').toBe(true);
+    } finally {
+      await store.close();
+      r.disconnect();
+    }
+  }, 180_000);
+});
