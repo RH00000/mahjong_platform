@@ -96,7 +96,7 @@ export const Standings = ({ you, seats, match, error, onRematch, onLeave, phone 
           {/* On a phone the corner's Leave is right there. */}
           {!phone && <button className={s.ghost} onClick={onLeave}>Leave</button>}
           {/* autoFocus: Enter is rematch */}
-          {ready && <button className={s.cta} autoFocus disabled={imIn} aria-disabled={fresh || undefined} onClick={() => fresh || onRematch()} onKeyDown={(e) => { if (e.repeat) e.preventDefault(); }}>{imIn ? 'Waiting for others…' : 'Rematch'}</button>}
+          {ready && <button className={s.cta} autoFocus disabled={imIn} aria-disabled={fresh || undefined} onClick={() => fresh || onRematch()} onKeyDown={(e) => { if (e.key === 'Enter' && e.repeat) e.preventDefault(); }}>{imIn ? 'Waiting for others…' : 'Rematch'}</button>}
         </footer>
       </motion.section>
     </motion.div>

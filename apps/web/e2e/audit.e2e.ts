@@ -213,6 +213,21 @@ test('holding Enter on Next hand deals the hand, it does not throw a tile from i
   expect(acts(f)).toEqual([]);
 });
 
+test('holding Enter on "See standings" opens them, and does not vote for a rematch', async ({ page }) => {
+  const f = await sit(page, stateMsg(find(matchOver), 50));
+  await expect(end(page).getByRole('button', { name: 'See standings' })).toBeFocused();
+  await page.keyboard.down('Enter');
+  const rematch = standings(page).getByRole('button', { name: 'Rematch' });
+  await expect(rematch).toBeFocused();
+  await expect(rematch).toBeEnabled(); // half a second later, and the key is still down
+  await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  await settle(page);
+  expect(types(f)).toEqual([]);
+  await page.keyboard.press('Enter'); // a press of its own is a vote
+  await expect.poll(() => types(f)).toEqual(['ready']);
+});
+
 for (const [where, use] of [['desktop', {}], ['landscape phone', phone(750, 340)]] as const) test.describe(where, () => {
   test.use(use);
   const twice = async (page: Page, name: string) => {
