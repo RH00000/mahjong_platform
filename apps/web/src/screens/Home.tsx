@@ -105,7 +105,7 @@ export const Home = ({ ready, busy, error, create, join }: Props) => {
             onChange={(e) => (setCode(cleanCode(e.target.value)), setMissing(null))} />
           <button type="submit" className={s.join} disabled={!can}>Join</button>
         </div>
-        <p id="form-status" className={s.status} role="status">{!ready ? 'Connecting to the server…' : missing === 'code' ? 'Enter the 5-character room code' : error ?? (invite && code === invite && (n ? 'Press Join to enter this room' : 'Enter your name to join this room'))}</p>
+        <p id="form-status" className={s.status} role="status">{!ready ? 'Connecting to the server…' : busy ? 'Waiting for the server…' : missing === 'code' ? 'Enter the 5-character room code' : error ?? (invite && code === invite && (n ? 'Press Join to enter this room' : 'Enter your name to join this room'))}</p>
       </form>
 
       <Recent />

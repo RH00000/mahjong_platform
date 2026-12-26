@@ -317,6 +317,18 @@ test('Next hand pressed just as the clock dealt it puts no error on the new hand
   await expect(page.getByText(/^Your turn/)).toBeVisible({ timeout: 1000 });
 });
 
+test('a resume that is never answered is explained on Home', async ({ page }) => {
+  const f = await sit(page);
+  f.on = () => {};
+  await page.reload();
+  await expect.poll(() => f.sent.length).toBeGreaterThan(0);
+  const before = f.sent.length;
+  await f.drop(); // past the dev build's double mount, whose first socket closes late
+  await expect.poll(() => f.sent.length).toBeGreaterThan(before);
+  await expect(page.getByRole('button', { name: 'Create room' })).toBeDisabled();
+  await expect(page.locator('#form-status'), 'the buttons are off, so the page says why').not.toBeEmpty({ timeout: 10_000 });
+});
+
 test('coming back to a room that is gone is said in plain words', async ({ page }) => {
   await page.addInitScript(() => sessionStorage.setItem('mahjong.token', 'gone')); // the real server doesn't know it
   await page.goto('/');
