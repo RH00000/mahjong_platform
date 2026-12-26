@@ -35,7 +35,7 @@ const serveHttp = async (req: IncomingMessage, res: ServerResponse, store: Store
     res.writeHead(status, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
     res.end(JSON.stringify(body));
   };
-  const path = new URL(req.url ?? '/', 'http://x').pathname;
+  const path = (req.url ?? '/').split('?')[0]!; // not `new URL`: it throws on a target like `//`, and one such request took the server down
   const id = /^\/games\/([^/]+)$/.exec(path)?.[1];
   try {
     if (req.method === 'GET' && path === '/stats') {

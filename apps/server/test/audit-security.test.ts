@@ -192,3 +192,19 @@ const raw = (port: number, method: string, target: string) =>
     c.on('close', () => res(got.split('\r\n')[0]!));
   });
 
+describe('HTTP requests nobody planned for', () => {
+  it.each([['GET', '//'], ['GET', '/\\'], ['POST', '///'], ['GET', '//a:99999'], ['GET', 'http://[/']])('%s %s gets an answer and the server stays up', async (method, target) => {
+    const { p, port } = await startMain();
+    const exited = new Promise<string>((r) => p.once('exit', (code) => r(`the server exited with code ${code}`)));
+    // No answer at all: wait for the exit, to say so.
+    expect(await Promise.race([raw(port, method, target).then((line) => line || exited), exited])).toMatch(/^HTTP\/1\.1 4\d\d/);
+    expect((await fetch(`http://localhost:${port}/health`)).status).toBe(200);
+  }, 30_000);
+
+  it('other odd paths and methods are a 404, and the server stays up', async () => {
+    const { port } = await startMain();
+    for (const [method, target] of [['HEAD', '/health'], ['OPTIONS', '*'], ['GET', '/games/%'], ['GET', '/games/%00'], ['GET', '/games/__proto__'], ['GET', '/games/..%2f..%2fvisits'], ['DELETE', '/visits'], ['GET', '/visits'], ['PUT', '/games/00000000-0000-0000-0000-000000000000']] as const)
+      expect(await raw(port, method, target), `${method} ${target}`).toMatch(/^HTTP\/1\.1 404/);
+    expect((await fetch(`http://localhost:${port}/health`)).status).toBe(200);
+  }, 30_000);
+});
