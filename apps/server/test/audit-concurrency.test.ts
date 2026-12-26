@@ -179,6 +179,223 @@ describe('the 60 s close', () => {
   });
 });
 
+describe('back before the bot has moved', () => {
+  fake();
+
+  it('a refresh on my own turn (100 ms) gives me my turn back: the bot does not play it', async () => {
+    for (let i = 0; i < 5; i++) {
+      const seed = `s${i}`;
+      const { room, conns } = await fullRoom(seed);
+      const c = conns.find((x) => x.last()!.view.legal.length)!;
+      const s = c.last()!;
+      room.disconnect(c);
+      await settle(room, 100);
+      const tab = new FakeConn();
+      room.resume(c.token(), tab);
+      await settle(room);
+      expect(tab.last()!.seq).toBe(s.seq); // back in time: nothing has moved
+      await settle(room, T.botMs);
+      expect(tab.last()!.seq, `seed ${seed}: the bot played a connected player's turn`).toBe(s.seq);
+    }
+  });
+
+  /** A table of 4 whose next decision is of this kind, and who has it. */
+  const at = async (kind: 'turn' | 'claim', store: Store | null = null) => {
+    for (let i = 0; i < 30; i++) {
+      const { room, conns } = await fullRoom(`back-${i}`, store);
+      for (let n = 0; n < 40; n++) {
+        const deciding = conns.filter((c) => c.last()!.view.legal.length);
+        const s = deciding[0]?.last();
+        if (!s || s.match.ready) break;
+        // Alone in the window: with two deciders, the other one's clock could close it.
+        if (n > 2 && s.view.phase.kind === kind && deciding.length === 1) return { room, conns, c: deciding[0]!, seq: s.seq, full: kind === 'turn' ? 20_000 : 8_000, why: `seed back-${i}, move ${n}` };
+        room.act(deciding[0]!, s.seq, noSeat(chooseAction(s.view)));
+        await settle(room);
+      }
+      await room.stop();
+    }
+    throw new Error(`no ${kind} found`);
+  };
+  const resume = async (room: Room, c: FakeConn) => {
+    const tab = new FakeConn();
+    room.resume(c.token(), tab);
+    await settle(room);
+    return tab;
+  };
+
+  it.each(['turn', 'claim'] as const)('a %s: each refresh gives back the time left on my clock, however often, and it still runs out on time', async (kind) => {
+    const { room, c, seq, full, why } = await at(kind);
+    let left = full;
+    let me = c;
+    for (let n = 0; n < 5; n++) {
+      await settle(room, 1000);
+      room.disconnect(me);
+      await settle(room, 300);
+      me = await resume(room, me);
+      left -= 1300;
+      expect(me.last(), why).toMatchObject({ seq, timeLeftMs: left });
+      expect(me.last()!.view.legal.length, why).toBeGreaterThan(0);
+    }
+    await settle(room, left - 1); // the server's clock is the one it told the page
+    expect(me.last()!.seq, `${why}: played early`).toBe(seq);
+    await settle(room, 1);
+    expect(me.last()!.seq, `${why}: not played on time`).toBeGreaterThan(seq);
+    await room.stop();
+  });
+
+  it.each(['turn', 'claim'] as const)('a %s: when the time runs out while I am away, the bot plays at that moment, not 0.7 s later', async (kind) => {
+    const { room, conns, c, seq, full, why } = await at(kind);
+    const other = conns.find((x) => x !== c)!;
+    await settle(room, full - 200);
+    room.disconnect(c);
+    await settle(room, 199);
+    expect(other.last()!.seq, why).toBe(seq);
+    await settle(room, 1);
+    expect(other.last()!.seq, why).toBeGreaterThan(seq);
+    await room.stop();
+  });
+
+  it.each(['turn', 'claim'] as const)('a %s: drops timed to restart the bot do not hold the table past my own clock', async (kind) => {
+    const { room, conns, c, seq, full, why } = await at(kind);
+    const other = conns.find((x) => x !== c)!;
+    let me = c;
+    for (let ms = 0; ms < full; ms += 500) {
+      room.disconnect(me); // each one used to give the bot a new 0.7 s
+      const tab = new FakeConn();
+      room.resume(me.token(), tab);
+      me = tab;
+      room.disconnect(me);
+      await settle(room, 500);
+    }
+    expect(other.last()!.seq, why).toBeGreaterThan(seq);
+    await room.stop();
+  });
+
+  it.each(['turn', 'claim'] as const)('a %s with two tabs: the new tab has the time left, and the old one closing late changes nothing', async (kind) => {
+    const { room, c, seq, full, why } = await at(kind);
+    await settle(room, 3000);
+    const tab = await resume(room, c);
+    expect(tab.last(), why).toMatchObject({ seq, timeLeftMs: full - 3000 });
+    room.disconnect(c); // the old tab's close
+    await settle(room, T.botMs);
+    expect(tab.last()!.seq, `${why}: the bot played`).toBe(seq);
+    await settle(room, full - 3000 - T.botMs - 1);
+    expect(tab.last()!.seq, why).toBe(seq);
+    await settle(room, 1);
+    expect(tab.last()!.seq, why).toBeGreaterThan(seq);
+    await room.stop();
+  });
+
+  it.each([['back', -600_000], ['forward', 600_000]])("the server's date is set %s 10 min during my turn: a refresh still gives back exactly the time left", async (_, step) => {
+    const { room, c, seq, full, why } = await at('turn');
+    await settle(room, 5000);
+    vi.setSystemTime(Date.now() + step);
+    room.disconnect(c);
+    const me = await resume(room, c);
+    expect(me.last(), why).toMatchObject({ seq, timeLeftMs: full - 5000 });
+    await settle(room, full - 5001);
+    expect(me.last()!.seq, `${why}: played early`).toBe(seq);
+    await settle(room, 1);
+    expect(me.last()!.seq, `${why}: stuck`).toBeGreaterThan(seq);
+    await room.stop();
+  });
+
+  // I drop on my decision, then my friends drop too before the bot moves: the table freezes, and the first one back restarts it.
+  describe.each(['turn', 'claim'] as const)('a %s, then my friends drop too before the bot has moved', (kind) => {
+    const frozen = async () => {
+      const t = await at(kind);
+      await settle(t.room, 1000);
+      t.room.disconnect(t.c);
+      await settle(t.room, 300);
+      for (const x of t.conns) if (x !== t.c) t.room.disconnect(x);
+      await settle(t.room, 30_000); // long past the bot's 0.7 s and my own clock
+      return { ...t, friend: t.conns.find((x) => x !== t.c)! };
+    };
+
+    it('I am back first: the same decision, a fresh clock, and it runs out on time', async () => {
+      const { room, c, seq, full, why } = await frozen();
+      const me = await resume(room, c);
+      expect(me.last(), why).toMatchObject({ seq, timeLeftMs: full });
+      expect(me.last()!.view.legal.length, why).toBeGreaterThan(0);
+      await settle(room, full - 1);
+      expect(me.last()!.seq, `${why}: played early`).toBe(seq);
+      await settle(room, 1);
+      expect(me.last()!.seq, `${why}: stuck`).toBeGreaterThan(seq);
+      await room.stop();
+    });
+
+    it('a friend is back first: nothing moved meanwhile, and the bot plays for me 0.7 s later', async () => {
+      const { room, friend, seq, why } = await frozen();
+      const f = await resume(room, friend);
+      expect(f.last()!.seq, why).toBe(seq);
+      await settle(room, T.botMs - 1);
+      expect(f.last()!.seq, `${why}: played early`).toBe(seq);
+      await settle(room, 1);
+      expect(f.last()!.seq, `${why}: stuck`).toBeGreaterThan(seq);
+      await room.stop();
+    });
+
+    it('a friend is back first and I am back before the bot moves: the decision is mine, on the clock the friend restarted', async () => {
+      const { room, c, friend, seq, full, why } = await frozen();
+      await resume(room, friend);
+      await settle(room, 400);
+      const me = await resume(room, c);
+      expect(me.last(), why).toMatchObject({ seq, timeLeftMs: full - 400 });
+      await settle(room, full - 401);
+      expect(me.last()!.seq, `${why}: played early`).toBe(seq);
+      await settle(room, 1);
+      expect(me.last()!.seq, `${why}: stuck`).toBeGreaterThan(seq);
+      await room.stop();
+    });
+  });
+
+  it("the bot's move queued behind my return is dropped: I was back first", async () => {
+    const g = gated();
+    const { room, conns, c, seq, why } = await at('turn', g.store);
+    room.disconnect(c);
+    await settle(room);
+    // Busy: a job ahead holds the queue while I come back, then the bot's 0.7 s run out behind me.
+    let free!: () => void;
+    (room as unknown as { enqueue(f: () => Promise<void>): void }).enqueue(() => new Promise((r) => (free = r)));
+    await flush();
+    const tab = new FakeConn();
+    room.resume(c.token(), tab);
+    await vi.advanceTimersByTimeAsync(T.botMs);
+    free();
+    await settle(room);
+    expect(tab.last(), why).toMatchObject({ seq, timeLeftMs: 20_000 - T.botMs });
+    await settle(room, T.botMs);
+    expect(conns.find((x) => x !== c)!.last()!.seq, `${why}: the bot played`).toBe(seq);
+    await room.stop();
+  });
+
+  it('a decision that came up while I was away is mine too if I am back before the bot moves', async () => {
+    const { room, conns } = await fullRoom('back-0');
+    const s = conns.find((x) => x.last()!.view.legal.length)!.last()!;
+    let n = 0;
+    for (const me of conns) {
+      if (me.last()!.view.legal.length) continue;
+      room.disconnect(me);
+      for (let k = 0; k < 8 && !n; k++) {
+        const c = conns.find((x) => x !== me && x.last()!.view.legal.length);
+        if (!c) { // it's my decision, and only I'm away
+          await settle(room, 400);
+          const tab = await resume(room, me);
+          expect(tab.last()!.view.legal.length).toBeGreaterThan(0);
+          expect(tab.last()!.timeLeftMs).toBe((tab.last()!.view.phase.kind === 'turn' ? T.turnMs : T.windowMs) - 400);
+          n++;
+          break;
+        }
+        room.act(c, c.last()!.seq, noSeat(chooseAction(c.last()!.view)));
+        await settle(room);
+      }
+      break;
+    }
+    expect(n, `nothing came up from seq ${s.seq}`).toBe(1);
+    await room.stop();
+  });
+});
+
 describe('an error while a join or resume is still queued', () => {
   let server: RunningServer | null = null;
   let clients: Client[] = [];

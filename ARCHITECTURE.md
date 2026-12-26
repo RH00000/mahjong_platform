@@ -18,11 +18,11 @@ click's own screen + 3 others ◀─ Table ◀─ reduce() ◀──ws── vie
 5. **Checks.** Inside the queue: the connection must hold a seat, and `seq` must equal the room's (else `stale`). The seat comes from the connection.
 6. **Rules.** `step()` (`replay.ts`) calls the engine's `applyAction`, which accepts only what `legalActions` lists. `event` is null if the same claim or opening window is still open.
 7. **Save.** The action goes into the Redis list `room:<code>:actions` at its own position (so sending it twice changes nothing), awaited **before** the in-memory state changes or anyone sees it. If that fails, a bot's move is tried again after 3 s.
-8. **New decision point.** `seq` goes up, old timers are cleared, and each seat that can act gets a clock: 20 s for a turn, 8 s for a window, 0.7 s for a bot or a dropped seat.
+8. **New decision point.** `seq` goes up, old timers are cleared, and each seat that can act gets a clock: 20 s for a turn, 8 s for a window, 0.7 s for a bot or a dropped seat (which keeps its own deadline in case the player returns).
 9. **Broadcast.** Each seat gets its own `viewFor(state, seat)`: full view, last event, time left, match score. Others' 暗杠 tiles are blanked. An answer inside a window that stays open is sent only to the player who gave it.
 10. **Draw.** `game/state.ts` `reduce` replaces the view, and `Table` redraws. `ClaimBar` remounts on `joins + seq`, `Hand` on `seq`.
 
-If nobody acts, the seat's timer queues `botMove`, which takes the same path from step 6. A `seq` check drops it if the game has moved on.
+If nobody acts, the seat's timer queues `botMove`, which takes the same path from step 6. It's dropped if the game has moved on (`seq`), or if the player came back first.
 
 ## End of a hand and of a match
 
@@ -36,7 +36,7 @@ If nobody acts, the seat's timer queues `botMove`, which takes the same path fro
 |---|---|
 | Join | A random session token, kept in the tab's `sessionStorage` |
 | Drop in the lobby | The seat is held 30 s; in a full room a newcomer can take it |
-| Drop mid-match, others connected | The bot plays the seat at once |
+| Drop mid-match, others connected | The bot moves after 0.7 s. Back before that, you go on with the time you had left: a decision's deadline is set once, and dropping never moves it |
 | Last human drops mid-match | The table freezes for 60 s, then the bots finish it at 0 ms |
 | Resume | The newest connection wins; the old tab gets `replaced` and stops reconnecting |
 | Dead connection | Pinged every 10 s, cut after one missed pong |

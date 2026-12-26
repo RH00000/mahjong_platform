@@ -283,6 +283,55 @@ test('a resume refused for now ("too many connections") does not throw my seat a
   await expect(page.getByLabel('Your hand')).toBeVisible();
 });
 
+test('a refresh on my turn, with a friend connected, goes on with the time I had left (the real server)', async ({ page }) => {
+  // A hand that opens on my turn. The bot's delay is 5 s here, not 0.7, so a slow page load still comes back in time.
+  const seed = Array.from({ length: 300 }, (_, i) => `audit-${i}`).find((s) => { const p = play(s).next().value!; return myTurn(p) && mine(p).length > 0; })!;
+  const server = await startServer({ port: 0, timings: { turnMs: 20_000, windowMs: 8000, botMs: 5000, lobbyHoldMs: 30_000, overGraceMs: 60_000, nextHandMs: 20_000 }, newSeed: () => seed });
+  /** Every state my page gets, and when. */
+  const got: { at: number; m: Extract<ServerMsg, { type: 'state' }> }[] = [];
+  const friend = new WebSocket(`ws://localhost:${server.port}`);
+  try {
+    await page.routeWebSocket(GAME_WS, (ws) => {
+      const up = new WebSocket(`ws://localhost:${server.port}`);
+      const open = new Promise((r) => { up.onopen = r; });
+      ws.onMessage((raw) => void open.then(() => up.send(String(raw))));
+      ws.onClose(() => up.close());
+      up.onclose = () => void ws.close();
+      up.onmessage = ({ data }) => {
+        const m = JSON.parse(String(data)) as ServerMsg;
+        if (m.type === 'state') got.push({ at: performance.now(), m });
+        ws.send(String(data));
+      };
+    });
+    await page.goto('/');
+    await page.getByLabel('Your name').fill('Me');
+    await page.getByRole('button', { name: 'Create room' }).click();
+    const code = (await page.getByLabel(/^Room code [A-Z0-9]{5}$/).getAttribute('aria-label'))!.slice(-5);
+    friend.send(JSON.stringify({ type: 'join', code, name: 'Friend' } satisfies ClientMsg));
+    await expect(page.getByText('Friend')).toBeVisible();
+    await page.getByRole('button', { name: /with bots/ }).click();
+    const clock = page.getByRole('main').getByLabel(/seconds left/);
+    const secs = async () => parseInt((await clock.getAttribute('aria-label'))!);
+    await expect.poll(secs, 'the clock runs').toBeLessThanOrEqual(17);
+    const before = got.at(-1)!;
+    expect(before.m.timeLeftMs).toBeGreaterThan(19_900);
+    for (const n of [2, 3]) { // refreshed twice: no refresh wins any time
+      await page.reload();
+      await expect(clock).toBeVisible();
+      expect(got).toHaveLength(n);
+      const now = got.at(-1)!;
+      expect(now.m.seq, 'nobody has played for me').toBe(before.m.seq);
+      expect(Math.abs(now.m.timeLeftMs! - (before.m.timeLeftMs! - (now.at - before.at))), 'the server counts on from the same clock').toBeLessThan(250);
+      const left = () => (now.m.timeLeftMs! - (performance.now() - now.at)) / 1000;
+      const shown = await secs();
+      expect(Math.abs(shown - left()), `the page shows ${shown}`).toBeLessThan(1.3); // whole seconds, and 0.25 s early on purpose
+    }
+  } finally {
+    friend.close();
+    await server.close();
+  }
+});
+
 test('Play here pressed while the old socket is still closing: one new connection, and it counts as connected', async ({ page }) => {
   const f = await sit(page, stateMsg(find(myTurn), 7));
   await expect(page.getByLabel('Your hand')).toBeVisible();

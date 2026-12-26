@@ -24,5 +24,5 @@ What was decided without asking, so it can be pushed back on.
 
 **Process**
 - **Tests for unfixed bugs stay out of the repo**, so the suite is green on every commit.
-- **The quick-reconnect fix waits for Richard**, since it changes what players experience.
+- **The quick-reconnect fix waited for Richard**, who approved it on 2026-12-26: see `docs/decisions.md`.
 - **Skipped as harmless:** the score panel after a restart right after a deal.

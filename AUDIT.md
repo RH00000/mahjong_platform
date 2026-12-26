@@ -1,6 +1,6 @@
 # Audit
 
-**Status:** every confirmed bug outside the rules engine is fixed, except `reconnect`, which waits for Richard's decision. A fresh agent reviewed every fix for new races: it proved one new problem and one incomplete fix, both fixed since (188f856, 04fd923). The full suite and Playwright (91/91) pass on the final code.
+**Status:** every confirmed bug outside the rules engine is fixed. A fresh agent reviewed every fix for new races: it proved one new problem and one incomplete fix, both fixed since (188f856, 04fd923). The full suite and Playwright (91/91) pass on the final code.
 
 Each fixed bug has a test that failed on the old code (at least 3 runs out of 3, checked again by a second agent) and passes now. Tests are in `apps/server/test/audit-*.test.ts` and `apps/web/e2e/audit.e2e.ts`.
 
@@ -20,6 +20,9 @@ Each fixed bug has a test that failed on the old code (at least 3 runs out of 3,
 | A match whose start can't be saved: the room never closes and players are told nothing | Low | Reject one `store.start` | data: `at the start…` (2), `at a rematch…` | 0d2dfd6 |
 | Seat tokens and the seed reach the server log when Redis refuses a write | Low-medium, operator only | Redis answers OOM | security: `a Redis that refuses writes…` | 6f0e0a0 |
 | A save slower than 60 s: the old close timer kills the new rematch | Low, very rare | Hold `finish` for 60 s with all votes in | concurrency: `a rematch everyone voted for at once…` | fa3d649 |
+| Back within 0.7 s of dropping on your own decision, with friends connected: the bot plays it anyway. Repeated drops restart the bot's delay, so a modified client can stall the table | Medium, probably the one players meet most | Refresh on your turn at a table with a friend | concurrency: `back before the bot has moved` (19); connection: `back 300 ms after a drop…`; e2e: `a refresh on my turn, with a friend connected…` | RECONNECT |
+
+**Where the refresh fix stops.** A drop with someone else still connected keeps the time that was left. When the last person drops, the table freezes for up to 60 s and the first one back gets a fresh clock (Richard's decision of 2026-12-24, unchanged). That also holds when you drop on your decision and your friends drop too before the bot has moved, whoever comes back first (6 of the tests above).
 
 ## Fixed: web
 
@@ -37,10 +40,6 @@ Each fixed bug has a test that failed on the old code (at least 3 runs out of 3,
 | Home's buttons are off with no reason while a resume isn't answered | Low | `a resume that is never answered…` | 5372e77 |
 | A replay link with a damaged `hand` is a blank page | Low | `a replay link with &hand=…` (2) | b2fcac8 |
 | The gold flips only for the first hand | Low | `the gold flips at the start of every hand…` | 39691c9 |
-
-## Confirmed, not fixed
-
-**`reconnect`: waiting for Richard.** Refresh on your own turn with friends connected, back within 0.7 s: the bot still plays your move. It's probably the bug players meet most. Repeated drops also restart the clock, so a modified client can stall the table. The planned fix gives back the time that was left, which changes how the game plays. Tests: connection `back 300 ms after a drop…`, concurrency `a refresh on my own turn…`. They're kept out of the repo so the suite stays green, in the sessions' shared notes folder under `audit/`.
 
 ## Disproved or not a bug
 

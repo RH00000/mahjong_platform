@@ -118,6 +118,41 @@ const fullRoom = async (seed: string) => {
   return { rooms, room, conns };
 };
 
+describe('a quick reconnect', () => {
+  it('back 300 ms after a drop with friends still connected, my decision is mine again, not the bot\'s', async () => {
+    vi.useFakeTimers();
+    const wrong: string[] = [];
+    const seen = { turn: 0, claim: 0, opening: 0 };
+    for (let i = 0; i < 40; i++) {
+      const { room, conns } = await fullRoom(`quick-${i}`);
+      const deciding = () => conns.findIndex((c) => c.last()!.view.legal.length > 0);
+      for (let n = 0; n < i; n++) {
+        const c = conns[deciding()];
+        if (!c || c.last()!.match.ready) break;
+        room.act(c, c.last()!.seq, noSeat(chooseAction(c.last()!.view)));
+        await settle(room);
+      }
+      const k = deciding();
+      const s = conns[k]?.last();
+      if (!s || s.match.ready) continue;
+      const kind = s.view.phase.kind as keyof typeof seen;
+      seen[kind]++;
+      room.disconnect(conns[k]!);
+      await settle(room, 300);
+      const back = new FakeConn();
+      room.resume(conns[k]!.token(), back);
+      await settle(room);
+      const left = back.last()!.timeLeftMs;
+      await settle(room, T.botMs);
+      if (left! <= T.botMs || back.last()!.seq !== s.seq || !back.last()!.view.legal.length)
+        wrong.push(`quick-${i} (${kind}): told ${left} ms left, seq ${s.seq} -> ${back.last()!.seq}`);
+      await room.stop();
+    }
+    expect(seen.turn).toBeGreaterThan(5);
+    expect(wrong, `${JSON.stringify(seen)}`).toEqual([]);
+  });
+});
+
 describe('what the others see', () => {
   it('a drop, and a return, reach the others within one turn clock', async () => {
     vi.useFakeTimers();
